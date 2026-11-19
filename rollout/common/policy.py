@@ -225,7 +225,7 @@ def _verify(run_dir, checkpoint, verify_cache, allow_overfit=False):
     # the input JSON, but are always recorded in provenance.model. Source hashes
     # below still pin the implementation that supplies those defaults.
     expected_model = asdict(ACTConfig(**expected_model))
-    if model_fields != expected_model:
+    if asdict(ACTConfig(**model_fields)) != expected_model:
         raise ValueError("Run model differs from frozen configuration")
     pack = Path(provenance["pack"]).resolve()
     hashes = {}
@@ -239,7 +239,10 @@ def _verify(run_dir, checkpoint, verify_cache, allow_overfit=False):
     source_compatibility, current_sources, historical_sources = verify_inference_sources(provenance)
     for (name, _), value in zip(_source_pairs(provenance), current_sources):
         hashes[str(ROOT / "training/papera" / name)] = value
-    if provenance.get("pretrained_weights_sha256"):
+    if model_config.vision is not None:
+        from training.vision.config import verify_provenance
+        verify_provenance(provenance["vision_provenance"], model_config.vision, "act")
+    if model_config.vision is None and provenance.get("pretrained_weights_sha256"):
         path = Path(model_fields["backbone_weights"])
         hashes[str(path)] = _hash_check(path, provenance["pretrained_weights_sha256"])
     if not single_view:
@@ -355,6 +358,9 @@ def _verify(run_dir, checkpoint, verify_cache, allow_overfit=False):
         "original_offline_only": provenance.get("offline_only"),
         "scope": "user-authorized standalone MuJoCo evaluation; not hardware deployment",
     }
+    if model_config.vision is not None:
+        metadata.update(vision_provenance=provenance["vision_provenance"],
+                        experiment_id=config["experiment_id"])
     return metadata, ckpt, stats
 
 

@@ -13,8 +13,8 @@ class ActionChunkTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         for path in [root/'config/evaluation_baseline.json', *sorted((root/'tasks').glob('*/evaluation.json'))]:
             config = json.loads(path.read_text(encoding='utf-8'))
-            self.assertEqual(config['execution'], 'temporal_ensemble', str(path))
-            self.assertEqual(config['n_action_steps'], 1)
+            expected = ('chunked', 30) if path.parent.name == 'pick_place_variation' else ('temporal_ensemble', 1)
+            self.assertEqual((config['execution'], config['n_action_steps']), expected, str(path))
             self.assertEqual(config['temporal_ensemble_coeff'], .01)
         dp = json.loads((root/'config/evaluation_diffusion.json').read_text(encoding='utf-8'))
         self.assertEqual((dp['execution'], dp['n_action_steps']), ('chunked', 8))

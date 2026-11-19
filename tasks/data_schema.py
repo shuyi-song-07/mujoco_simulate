@@ -41,6 +41,10 @@ class DataSchema:
 
 DUAL = DataSchema('task3-papera-v2', ('left', 'right'), 7)
 SINGLE = DataSchema('single-panda-push-v1', ('left',), 8)
+PICK = DataSchema('single-panda-pick-v1', ('left',), 8)
+SCHEMAS = {s.version: s for s in (DUAL, SINGLE, PICK)}
+_ACTIONS = {DUAL: 'dual_xyz_rpy_width_m_a14', SINGLE: 'single_xyz_rpy_width_m_a7',
+            PICK: 'single_base_xyz_rpy_width_m_a7'}
 _ACTIVE = ContextVar('papera_data_schema', default=DUAL)
 
 
@@ -52,16 +56,17 @@ def schema_for(value=None):
         return schema_for(value[0]) if value else _ACTIVE.get()
     if not isinstance(value, dict): return _ACTIVE.get()
     version = value.get('schema_version')
-    if version in (DUAL.version, SINGLE.version):
-        result = SINGLE if version == SINGLE.version else DUAL
+    if version in SCHEMAS:
+        result = SCHEMAS[version]
     elif 'data_schema' in value:
         result = schema_for(value['data_schema'])
     elif isinstance(value.get('schema'), dict):
         schema = value['schema']
-        if schema.get('state') == 'single_panda_q7_yaw_width_m_s9': result = SINGLE
+        if schema.get('state') == 'single_panda_q7_yaw_width_m_s9':
+            result = PICK if schema.get('action') == _ACTIONS[PICK] else SINGLE
         elif schema.get('state') == 'dual_panda_q7_width_m_s16': result = DUAL
         else: raise ValueError('Unsupported declared robot data schema')
-        expected_action = ('single_xyz_rpy_width_m_a7' if result == SINGLE else 'dual_xyz_rpy_width_m_a14')
+        expected_action = _ACTIONS[result]
         if (schema.get('action') != expected_action or schema.get('state_dim') != result.state_dim
                 or schema.get('action_dim') != result.action_dim or schema.get('observation') != 'oblique_rgb'):
             raise ValueError('Declared robot schema has incompatible action, dimensions or camera')

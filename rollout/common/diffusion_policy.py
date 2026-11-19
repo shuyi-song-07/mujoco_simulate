@@ -168,6 +168,12 @@ def verify_run(run_dir, checkpoint='last', *, verify_cache=False, allow_engineer
         'data_contract': DATA_VERSION, 'action_alignment': manifest['action_alignment'],
         'human_inference_input': False, 'engineering_overfit': engineering,
         'scope': 'user-authorized standalone MuJoCo evaluation; not hardware deployment'}
+    if mc.vision is not None:
+        from training.vision.config import verify_provenance
+        if saved.get("vision_provenance") != run.get("vision_provenance"):
+            raise ValueError("DP checkpoint vision provenance differs from run")
+        verify_provenance(saved["vision_provenance"], mc.vision, "diffusion")
+        metadata.update(vision_provenance=saved["vision_provenance"], experiment_id=config["experiment_id"])
     return metadata, saved, normalizer
 
 

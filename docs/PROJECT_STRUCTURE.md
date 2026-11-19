@@ -1,5 +1,7 @@
 # 工程目录与任务扩展
 
+2026-11-19新增视觉实验模块：`training/vision/`共用DINOv3实现，`training/act/vision.py`与`training/diffusion/vision.py`分别连接策略。配置在`config/experiments/dinov3_vits16_frozen/`，预训练资源在`assets/models/dinov3_vits16/`。使用方法与完整目录见[本轮实验说明](DINOV3_EXPERIMENT.md)，沿用现有训练和Rollout入口。
+
 本次整理只调整文件归属、导入路径和任务分派。场景参数、手势策略、物理控制、裁剪规则、网络数学和成功判据沿用重构前版本。正式 `datasets`、`outputs` 和历史权重不搬动、不重写。
 
 ## 1. 按环节找代码，再按任务找差异

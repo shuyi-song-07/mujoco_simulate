@@ -6,7 +6,7 @@ physical facts remain unavailable, never inferred from gesture or mode names.
 """
 from __future__ import annotations
 
-from tasks.data_schema import (SIDES, descriptor, scoped, state_dim, action_dim, state_stride, joint_count)
+from tasks.data_schema import (SIDES, PICK, schema_for, descriptor, scoped, state_dim, action_dim, state_stride, joint_count)
 
 import copy
 import bisect
@@ -509,7 +509,7 @@ def _execution_state(pc, metadata, grippers):
     strategy = frozen if frozen is not None else configured
     recorded = pc.get('gripper_trigger_policy')
     shared_reasons = []
-    if strategy not in (('push_locked_v1',) if len(SIDES) == 1 else ('level_v1', 'palm_fist_edge_v1', 'palm_fist_edge_v2', 'palm_fist_level_v2')):
+    if strategy not in (('palm_fist_level_v2',) if schema_for().version == 'single-panda-pick-v1' else ('push_locked_v1',) if len(SIDES) == 1 else ('level_v1', 'palm_fist_edge_v1', 'palm_fist_edge_v2', 'palm_fist_level_v2')):
         shared_reasons.append('frozen_gripper_strategy_unavailable')
     if frozen is not None and configured is not None and frozen != configured:
         shared_reasons.append('frozen_gripper_strategy_mismatch')
@@ -580,6 +580,8 @@ def _event(record, kind, side=None, **extra):
 
 def _request_events(episode, *, execution_evidence=False):
     events, seen, warnings = [], set(), []
+    metric_pick = schema_for(episode.get('metadata', {})) == PICK
+    active_strokes = {}
     for record in episode.get('executed_events', []):
         request = _dict(record.get('request')); response = _dict(record.get('result'))
         accepted = response.get('accepted') is True
@@ -633,6 +635,24 @@ def _request_events(episode, *, execution_evidence=False):
                        _dict(pc.get('release_executed')).get(side) is True)
             open_edge = (edge.get('event_id') == eid and edge.get('authorized_mode') == 'Z_OPEN' and
                          goal is not None and command is not None and goal > command+1e-7)
+            if metric_pick:
+                # Level-controlled fingers start a measured-width ramp without an edge token.
+                # Qualify the first accepted request of the physical stroke, not every repeated fist/palm.
+                key = (record.get('session'), record.get('control_epoch'), side)
+                goal = _number(_dict(pc.get('gripper_goal_width_m')).get(side))
+                issued = _number(_dict(pc.get('gripper_command_width_m')).get(side))
+                rate = _dict(pc.get('gripper_rate_enabled')).get(side)
+                mode = _dict(pc.get('interaction_modes')).get(side)
+                direction = 0
+                if rate is True and issued is not None and goal is not None:
+                    if mode == 'Z_CLOSE' and goal < issued - 1e-7: direction = -1
+                    if mode == 'Z_OPEN' and goal > issued + 1e-7: direction = 1
+                prior = active_strokes.get(key, 0)
+                active_strokes[key] = direction
+                close = direction == -1 and prior != -1
+                open_edge = direction == 1 and prior != 1
+                common.update(goal_width_m=goal, command_width_m=issued,
+                              basis='accepted_metric_gripper_goal_and_active_rate')
             if close:
                 events.append(_event(record, 'gripper_close_executed', side, **common))
             if release or open_edge:

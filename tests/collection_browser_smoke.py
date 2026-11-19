@@ -48,7 +48,7 @@ def main():
     connection = match.group(1) if match else None
     report = {"url": args.url, "http_health_ok": True, "browser_exit": result.returncode,
               "connection_text": connection, "camera_requested": False,
-              "passed": result.returncode == 0 and connection == "双臂仿真已连接"}
+              "passed": result.returncode == 0 and connection == ("仿真已连接" if health["task_mode"] == "single_arm" else "双臂仿真已连接")}
     (output/"result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({**report, "evidence": str(output)}, ensure_ascii=False))
     assert report["passed"], "Real browser connection failed; inspect page.html and browser.log"

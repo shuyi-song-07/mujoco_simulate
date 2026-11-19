@@ -334,19 +334,22 @@ def checkpoint_elapsed(checkpoint, run_dir):
     return elapsed
 
 
-def load_extension_source(checkpoint_path, target_steps):
+def load_extension_source(checkpoint_path, target_steps, *, allow_budget_extension=False):
     """Read a completed ACT last.pt for a same-variant, lineage-tracked run."""
     checkpoint_path = Path(checkpoint_path).resolve()
     if checkpoint_path.name != "last.pt" or checkpoint_path.parent.name != "checkpoints":
         raise ValueError("--continue-from must name a run's checkpoints/last.pt")
     source_run = checkpoint_path.parent.parent
+    fixed_budget = False
     if (source_run / "config.json").is_file():
         frozen = json.loads((source_run / "config.json").read_text(encoding="utf-8"))
-        if fixed_last(frozen):
-            raise ValueError("Fixed-budget experiments cannot extend a completed run; resume only its original budget or start fresh")
+        fixed_budget = fixed_last(frozen)
+        if fixed_budget and not allow_budget_extension:
+            raise ValueError("Fixed-budget experiments require explicit --allow-budget-extension for a separate continuation experiment")
     required = (source_run / "run.json", source_run / "config.json", source_run / "completion.json",
-                source_run / "pack_binding.json", source_run / "split.json", source_run / "stats.json",
-                source_run / "checkpoints/best.pt")
+                source_run / "pack_binding.json", source_run / "split.json", source_run / "stats.json")
+    if not fixed_budget:
+        required += (source_run / "checkpoints/best.pt",)
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise ValueError(f"Cannot extend an incomplete or unfrozen source run; missing: {missing}")
@@ -387,14 +390,22 @@ def load_extension_source(checkpoint_path, target_steps):
         raise ValueError("Source run must be fully completed at its frozen target step")
     if type(target_steps) is not int or target_steps <= checkpoint["step"]:
         raise ValueError("The new cumulative target must be greater than the source checkpoint step")
-    if type(checkpoint.get("best_prior_action_l1")) not in (int, float) or not math.isfinite(checkpoint["best_prior_action_l1"]):
+    if fixed_budget:
+        validate_training_data(frozen_config, provenance["pack_binding"])
+        if provenance.get("validation_scope") != "none_all_train":
+            raise ValueError("All-train continuation requires the original no-validation protocol")
+        metric = checkpoint.get("best_prior_action_l1")
+        if type(metric) not in (int, float) or math.isnan(metric):
+            raise ValueError("Invalid source checkpoint training metric state")
+    elif type(checkpoint.get("best_prior_action_l1")) not in (int, float) or not math.isfinite(checkpoint["best_prior_action_l1"]):
         raise ValueError("Source checkpoint has no finite validation-selected best metric")
     param_groups = checkpoint.get("optimizer", {}).get("param_groups", [])
     start_lrs = [float(group["lr"]) for group in param_groups]
     if len(start_lrs) != 2 or any(not math.isfinite(lr) or lr <= 0 for lr in start_lrs):
         raise ValueError("Source checkpoint does not contain the expected two finite optimizer learning rates")
-    best_checkpoint = torch.load(source_run / "checkpoints/best.pt", map_location="cpu", weights_only=True)
-    if (best_checkpoint.get("version") != CHECKPOINT_VERSION
+    best_checkpoint = (None if fixed_budget else
+        torch.load(source_run / "checkpoints/best.pt", map_location="cpu", weights_only=True))
+    if best_checkpoint is not None and (best_checkpoint.get("version") != CHECKPOINT_VERSION
             or best_checkpoint.get("signature") != signature
             or best_checkpoint.get("provenance") != provenance
             or best_checkpoint.get("step", target_steps + 1) > checkpoint["step"]):
@@ -402,8 +413,8 @@ def load_extension_source(checkpoint_path, target_steps):
     return {"checkpoint": checkpoint, "best_checkpoint": best_checkpoint, "run": source_run,
             "run_doc": run_doc, "completion": completion, "signature": signature,
             "checkpoint_sha256": file_sha256(checkpoint_path),
-            "best_checkpoint_sha256": file_sha256(source_run / "checkpoints/best.pt"),
-            "start_lrs": start_lrs}
+            "best_checkpoint_sha256": None if fixed_budget else file_sha256(source_run / "checkpoints/best.pt"),
+            "start_lrs": start_lrs, "fixed_budget_extension": fixed_budget}
 
 
 def validate_extension_config(config, source, target_steps):
@@ -498,6 +509,8 @@ def snapshot_sources(output):
              Path(__file__).with_name("pack_data.py"), Path(__file__).with_name("data.py"),
              Path(__file__).with_name("engine.py")]
     files.append(ROOT / "training/protocol.py")
+    from training.vision.config import source_paths
+    files.extend(source_paths('act'))
     files.extend(Path(__file__).parent / name for name in official_source_hashes())
     for path in files:
         target = Path(output) / "source_snapshot" / path.relative_to(ROOT)
@@ -570,12 +583,14 @@ def prepare_safe_data(config, count=None, resume=None):
 
 
 def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_after=None,
-        overfit_episodes=None, continue_from=None, extension_source=None):
+        overfit_episodes=None, continue_from=None, extension_source=None, allow_budget_extension=False):
     config = json.loads(json.dumps(config))
     if resume is None and continue_from is None and not (smoke or overfit_episodes is not None):
         config.setdefault("experiment_protocol", PROTOCOL)
-    if continue_from is not None and fixed_last(config):
-        raise ValueError("Fixed-budget experiments start fresh; use --resume only to finish the frozen budget")
+    if allow_budget_extension and continue_from is None:
+        raise ValueError("Budget extension requires --continue-from and a separate output run")
+    if continue_from is not None and fixed_last(config) and not allow_budget_extension:
+        raise ValueError("Fixed-budget continuation requires explicit --allow-budget-extension")
     if variant not in EXPERIMENTS:
         raise ValueError(f"本轮只提供 ACT baseline 和 ACT + gesture，收到：{variant}")
     if resume is not None and continue_from is not None:
@@ -588,7 +603,8 @@ def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_
     if continue_from is not None:
         if resume is not None or smoke or overfit_episodes is not None:
             raise ValueError("Checkpoint extension is only supported for a full-data single-view ACT run")
-        extension_source = extension_source or load_extension_source(continue_from, config.get("steps"))
+        extension_source = extension_source or load_extension_source(continue_from, config.get("steps"),
+                                               allow_budget_extension=allow_budget_extension)
         if variant != extension_source["run_doc"]["provenance"]["variant"]:
             raise ValueError("Continuation cannot change the source ACT variant")
         validate_extension_config(config, extension_source, config.get("steps"))
@@ -629,16 +645,29 @@ def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_
     if config["precision"] == "bf16" and not torch.cuda.is_bf16_supported():
         raise RuntimeError("BF16 unavailable; explicitly use fp32 rather than silently changing experiment settings")
 
+    from training.vision.config import validate_experiment, provenance as vision_provenance, verify_provenance as verify_vision
+    validate_experiment(config)
     model_fields = dict(config["model"])
     weights = resolve_path(model_fields["backbone_weights"]) if model_fields.get("backbone_weights") else None
-    if weights is not None and not weights.is_file():
-        raise FileNotFoundError(f"Pretrained ResNet18 weights missing; run setup first: {weights}")
+    restoring_vision = model_fields.get("vision") is not None and (resume is not None or extension_source is not None)
+    if weights is not None and not weights.is_file() and not restoring_vision:
+        raise FileNotFoundError(f"Pretrained visual weights missing; run setup first: {weights}")
     model_fields.update(variant=variant, backbone_weights=str(weights) if weights else None)
     model_config = ACTConfig(**model_fields)
+    visual_record = None
+    if model_config.vision is not None:
+        if restoring_vision:
+            prior = (json.loads((Path(resume).resolve().parent.parent / "run.json").read_text(encoding="utf-8"))["provenance"]
+                     if resume else extension_source["run_doc"]["provenance"])
+            visual_record = prior["vision_provenance"]
+            verify_vision(visual_record, model_config.vision, "act")
+        else:
+            visual_record = vision_provenance(model_config.vision, weights, "act")
     provenance = {"pack": str(pack), "pack_manifest_sha256": file_sha256(pack / "manifest.json"),
         "split_sha256": json_file_hash(binding["split"]) if binding else file_sha256(pack / "split.json"),
         "stats_sha256": json_file_hash(binding["stats"]) if binding else file_sha256(pack / "stats.json"),
-        "pretrained_weights_sha256": file_sha256(weights) if weights else None,
+        "pretrained_weights_sha256": (visual_record["pretrained_weights_sha256"] if visual_record else
+                                      file_sha256(weights) if weights else None),
         "model_source_sha256": file_sha256(Path(__file__).with_name("act_model.py")),
         "reader_source_sha256": file_sha256(Path(__file__).with_name("pack_data.py" if binding else "data.py")),
         "trainer_source_sha256": file_sha256(Path(__file__)),
@@ -652,6 +681,8 @@ def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_
         "sequence_data": sequence_provenance, "engineering_overfit": is_overfit,
         "overfit_episode_keys": keys,
         "validation_scope": "overfit_reconstruction" if is_overfit else ("none_all_train" if fixed_last(config) else "heldout_sessions")}
+    if visual_record is not None:
+        provenance["vision_provenance"] = visual_record
     if binding:
         provenance.update(data_contract=binding["version"], pack_binding=dict(binding),
                           sequence_contract=binding["sequence_contract"], cameras=binding["cameras"],
@@ -671,10 +702,13 @@ def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_
             "best_checkpoint_sha256": extension_source["best_checkpoint_sha256"],
             "parent_signature": extension_source["signature"],
             "parent_step": extension_source["checkpoint"]["step"],
-            "parent_best_prior_action_l1": extension_source["checkpoint"]["best_prior_action_l1"],
+            "parent_best_prior_action_l1": (None if extension_source.get("fixed_budget_extension") else
+                                           extension_source["checkpoint"]["best_prior_action_l1"]),
             "optimizer_learning_rates": extension_source["start_lrs"],
             "extension_lr_policy": "hold checkpoint learning rates through the cumulative target",
         }
+        if extension_source.get("fixed_budget_extension"):
+            provenance["continued_from"]["experiment_role"] = "explicit_budget_extension_not_original_baseline"
     if resume:
         from training.act.source_compatibility import compatible_resume_provenance
         provenance = compatible_resume_provenance(provenance, resume_run_doc["provenance"])
@@ -731,7 +765,7 @@ def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_
             usable = sum(int(read_episode(pack,key,checked=binding.checked,include_evidence=False)['arrays']['category_mask'].sum())
                          for key in binding['train_keys']) if hasattr(binding,'checked') else None
             if usable == 0: raise ValueError('Gesture experiment requires valid auxiliary labels in the training split')
-        model = ACTPolicy(model_config).to(device)
+        model = ACTPolicy(model_config, load_pretrained=not restoring_vision).to(device)
         backbone_ids = {id(p) for p in model.backbone.parameters()}
         optimizer = torch.optim.AdamW([
             {"params": [p for p in model.parameters() if p.requires_grad and id(p) not in backbone_ids], "lr": config["learning_rate"]},
@@ -825,9 +859,10 @@ def run(config, variant="baseline", output=None, resume=None, smoke=False, stop_
                 source_tensorboard = extension_source["run"] / "tensorboard"
                 if source_tensorboard.is_dir():
                     shutil.copytree(source_tensorboard, output / "tensorboard", dirs_exist_ok=True)
-                best_payload = dict(extension_source["best_checkpoint"])
-                best_payload.update(signature=signature, provenance=provenance)
-                atomic_checkpoint(output / "checkpoints" / "best.pt", best_payload)
+                if extension_source["best_checkpoint"] is not None:
+                    best_payload = dict(extension_source["best_checkpoint"])
+                    best_payload.update(signature=signature, provenance=provenance)
+                    atomic_checkpoint(output / "checkpoints" / "best.pt", best_payload)
         from torch.utils.tensorboard import SummaryWriter
         writer = SummaryWriter(str(output / "tensorboard"), purge_step=step if (resume or extension_source is not None) else None)
         print(f"{variant} | train windows={len(train)}, validation={(len(heldout) if heldout is not None else 0)} | output={output}", flush=True)
@@ -958,6 +993,8 @@ def make_parser():
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--continue-from", type=Path,
                         help="从已完成run的last.pt派生新运行；配合--steps给出累计总步数")
+    parser.add_argument("--allow-budget-extension", action="store_true",
+                        help="显式允许全量Last的独立续训实验；保留原预算结果，不作为原Baseline替换")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--steps", type=int, help="最大参数更新次数；不是完整数据集遍历轮数")
@@ -990,13 +1027,16 @@ def main(argv=None):
         parser.error("--reference-upstream/--reference-epochs require --official-reference")
     if args.resume is not None and args.continue_from is not None:
         parser.error("--resume 与 --continue-from 不能同时使用")
+    if args.allow_budget_extension and args.continue_from is None:
+        parser.error("--allow-budget-extension 必须与 --continue-from 一起使用")
     extension_source = None
     if args.continue_from is not None:
         if args.config is not None:
             parser.error("--continue-from 自动读取来源run的冻结配置；不接受外部--config")
         if args.steps is None:
             parser.error("--continue-from 必须指定累计目标，例如 --steps 50000")
-        extension_source = load_extension_source(args.continue_from, args.steps)
+        extension_source = load_extension_source(args.continue_from, args.steps,
+                                                 allow_budget_extension=args.allow_budget_extension)
         config = copy.deepcopy(extension_source["run_doc"]["provenance"]["config"])
         config["steps"] = args.steps
         config["lr_schedule"] = {"kind": "constant_checkpoint_lr",
@@ -1025,6 +1065,8 @@ def main(argv=None):
         config["candidate_save_every"] = args.candidate_save_every
     from tasks.registry import get
     task = get(args.task)
+    from training.vision.config import validate_experiment
+    validate_experiment(config)
     if not args.resume and not args.continue_from:
         from tasks.stages import stage_adapter
         stage_adapter(task, 'training').configure_defaults(config, task, 'act')
@@ -1043,8 +1085,10 @@ def main(argv=None):
             raise ValueError('Resume cannot switch Pack')
     else:
         if args.pack is None: parser.error('--pack must be explicit; CURRENT is navigation only')
+        root = (f"outputs/training/{task.id}/act/{config['experiment_id']}"
+                if config.get("experiment_id") else f"outputs/training/{task.id}/{args.variant}")
         config.update(task_id=task.id, task_binding=task.binding(), pack_path=str(args.pack.resolve()),
-                      output_root=f'outputs/training/{task.id}/{args.variant}')
+                      output_root=root)
         manifest=json.loads((args.pack/'manifest.json').read_text(encoding='utf-8'))
         config['engineering_only']=bool(manifest.get('engineering_only', False))
         config['pack_manifest_sha256']=file_sha256(args.pack/'manifest.json')
@@ -1063,7 +1107,7 @@ def main(argv=None):
         parser.error("--overfit-episodes requires --steps (1..3000)")
     output = run(config, args.variant, args.output, args.resume, args.smoke_test, args.stop_after,
                  overfit_episodes=args.overfit_episodes, continue_from=args.continue_from,
-                 extension_source=extension_source)
+                 extension_source=extension_source, allow_budget_extension=args.allow_budget_extension)
     print(f"Run files: {output}")
 
 

@@ -137,7 +137,8 @@ export function singleTelemetry(engine,next,diagnostic,speed=.7) {
 /** Buttons follow confirmed backend recording state; task success never saves. */
 export function recordingButtons(status, connected, pending=false) {
   const terminal=['DONE','FAIL'].includes(status.task_state);
-  const idle=connected&&!status.saving&&!pending;
+  const finishing=status.recording && status.task_state==='DONE' && status.success_tail?.seconds>0 && !status.episode_end;
+  const idle=connected&&!status.saving&&!pending&&!finishing;
   return {record_start:idle&&!status.recording&&!terminal,
     record_save:idle&&status.recording&&status.task_state==='DONE',
     record_failure:idle&&status.recording,record_discard:idle&&status.recording,

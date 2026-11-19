@@ -23,6 +23,7 @@ flowchart LR
 
 | task_id | 场景 | 状态 |
 |---|---|---|
+| `pick_place_variation` | 单臂 Panda 将红色方块放到白色圆盘，3 个干扰方块 | ready；已验证工程采集、裁剪、ACT / DP 和短闭环。[使用方法](docs/RUN_PIPELINE.md#单臂方块抓放) |
 | `push_t` | 单臂 Panda 推动红色 T 形物体覆盖白色目标；复用指定上游场景 | ready；独立 S9/A7，待真人试操 |
 | `tray_to_platform` | 高侧壁空托盘，搬运到28×36 cm的实体高台，当前高度3 cm | ready；已有真人示范及模型闭环评估，结果与范围见第6.4节 |
 | `h_frame_push_align` | 双臂 H 形框架推动与精确归位 | ready；工程试推已验证 |

@@ -1,5 +1,7 @@
 # 全流程运行与命令表
 
+新增视觉模块实验入口见 [DINOv3冻结主干实验](DINOV3_EXPERIMENT.md)：显式选择`config/experiments/dinov3_vits16_frozen/act.json`或`diffusion.json`，使用原训练入口；新结果按任务、算法、实验分目录。原默认配置仍是ResNet18，现有任务物理与执行协议沿用。
+
 目录整理后的代码位置见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。原运行命令仍保留兼容；新增的统一训练入口为 `python -m training --task <任务名> --model act|diffusion ...`，参数继续交给原训练流程。
 
 所有命令在新工程根目录执行。下文 `<...>` 是需要替换的实际路径，不是文件夹字面名称。默认不依赖旧工程，也不自动选择“时间最新”的数据。CURRENT 只做导航，训练启动后冻结实际路径和 SHA。
@@ -278,7 +280,7 @@ Get-Content "$dpRun/metrics.jsonl" -Tail 5
 & $train -m training.diffusion --task $task --resume "$dpRun/checkpoints/last.pt"
 ```
 
-恢复使用原run、Pack、全部训练成员、归一化、模型、优化器、RNG及原预算。不要同时传新配置、Pack或`--steps`。本协议不通过`--continue-from`延长完成预算，不从旧Best或旧划分续训。若重新制定预算或数据，应从初始化创建另一次实验，保留历史目录。DP的100k余弦调度从新运行起计算；不是修改已完成60k运行的步数。
+恢复使用原run、Pack、全部训练成员、归一化、模型、优化器、RNG及原预算。不要同时传新配置、Pack或`--steps`。正式Baseline仍按原固定预算完成并取Last，不从旧Best或旧划分续训。ACT若明确进行额外预算诊断，可以使用`--continue-from <原run>/checkpoints/last.pt --allow-budget-extension --steps 80000 --output <全新目录>`；80000是累计步数，恢复模型、优化器、采样器和RNG，保持原检查点学习率，仍使用全部示范且不做验证选点。新run记录父权重及独立续训实验身份，不覆盖原Baseline，也不生成虚构的best.pt。该选项仅适用于ACT；DP的100k余弦调度仍从新运行起计算。
 
 ## 6. 完成后的Last评估
 
@@ -768,3 +770,43 @@ $protocol = "outputs/rollout/$task/protocols/$algorithm/default/protocol.json"
 换电脑、Windows用户或Python安装路径时，需要重新配置：Windows“设置→系统→屏幕→显示卡/图形”，添加`config/environments.json`中的采集Python作为桌面应用，选择“高性能”，确认显示NVIDIA GPU并保存。训练使用CUDA并不等于采集OpenGL自动使用同一显卡。
 
 旧设置备份`.local/checks/collection-nvidia-20261103/gpu-preference-before.json`，本次此前没有该Python专用条目；如要恢复，可在Windows图形设置删除该应用的专用偏好。不要删除整个UserGpuPreferences键。Git记录本节说明，Windows显卡偏好属于本机设置，不会随源码回退或Git推送自动迁移。实际上下文、完整重放和输出检查证据均在同一检查目录。
+
+
+## 单臂方块抓放
+
+任务 ID 为 `pick_place_variation`。双击根目录的 `START-PAPERA.cmd`，选择该任务，或在工程根目录运行下面的命令。张掌绑定一只手后，先换成握拳或 ILoveYou 解除绑定保护。ILoveYou 控制平面位移并保持爪宽，张掌、握拳控制高度并分别逐渐开爪、合爪。点击开始录制，将红块放上圆盘，达到 DONE 后等待保存按钮亮起再点「保存成功」。收尾时长由 `config/recording.json` 的 `post_success_seconds` 决定，当前为 0.7 秒，期间继续执行此前已接受的开爪目标。成功取决于真实圆盘支撑、高度与速度连续稳定 0.5 秒；另记实际松爪指标。原始成功示范进入 `datasets/pick_place_variation/`。
+
+```powershell
+$task = 'pick_place_variation'
+$envs = Get-Content config/environments.json -Raw -Encoding UTF8 | ConvertFrom-Json
+$train = $envs.training_python
+& $envs.collection_python -m collection start --task $task
+```
+
+采集服务关闭后，构建正式训练包。两种策略读取同一个 Pack。
+
+```powershell
+$b = "outputs/dataset/$task"
+& $train dataset/manage_dataset.py --task $task process
+$c = (Get-Content "$b/CURATION_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).selected_version
+& $train dataset/manage_dataset.py --task $task prepare --run $c --review-mode auto
+$prepared = (Get-Content "$b/PREPARED_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+& $train dataset/manage_dataset.py --task $task pack --prepared $prepared
+$pack = (Get-Content "$b/TRAINING_PACK_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+& $train dataset/manage_dataset.py --task $task verify-pack --pack $pack
+& $train -m training.papera --task $task --pack $pack --variant baseline
+& $train -m training.diffusion --task $task --pack $pack --variant baseline
+```
+
+正式训练沿用全量示范、固定预算及 Last。ACT 为 60k 步，DP 为 100k 步。该单臂抓放场景沿用论文单臂 ACT 的 30 步分块执行，DP 执行 8 步，两者评估上限均为 60 秒。用训练命令输出的具体运行目录替换下方的 `$run`，分别评估两个模型。
+
+```powershell
+$run = '替换为上述 ACT 或 DP 的训练运行目录'
+& $train -m rollout --task $task --mode preview --checkpoint last --run $run --device cuda --headless
+$algorithm = 'act' # 评估 DP 时改为 diffusion
+$protocol = "outputs/rollout/$task/protocol_$algorithm.json"
+& $train -m rollout --task $task --algorithm $algorithm --pack $pack --mode prepare --protocol $protocol
+& $train -m rollout --task $task --run $run --checkpoint last --mode batch --protocol $protocol --device cuda --workers 1
+```
+
+模型输入为 640×480 的单路 oblique 和 S9（七个关节角、夹爪 yaw、实测爪宽），A7 为机器人基座坐标系中的 XYZ、RPY 和以米计的爪宽。RGB/State 为 30 Hz，标签来自观察后的下一合法 60 Hz 控制 tick。旧 `papera_ssy` 的 50 条导出及历史权重遵循同一行的 0–255 夹爪标签，可在原工程复现。新的采集和实验使用 `single-panda-pick-v1`。工程验收可以用采集环境运行 `tests/single_arm_smoke.py --task pick_place_variation --place --sessions 2`，随后用本节 Dataset 命令添加全局 `--engineering` 并将根目录改为 `.local/checks/pipeline/outputs/dataset/$task`。

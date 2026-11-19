@@ -35,12 +35,16 @@ def validate_last(config, completion, step, checkpoint):
                          'interrupted Last, Best and intermediate candidates are not final models')
 
 
-def record(config):
-    # Deployment defaults only; each evaluation freezes its actual execution settings.
+def rollout_defaults(config):
+    if 'rollout_defaults' in config:
+        return dict(config['rollout_defaults'])
     diffusion = 'prediction_horizon' in config.get('model', {})
-    return {'version': VERSION, 'training_data': 'all_eligible_pack_episodes',
-            'budget_steps': config['steps'], 'checkpoint_selection': 'completed_last',
-            'validation_used_for_selection': False,
-            'execution': 'chunked' if diffusion else 'temporal_ensemble',
+    return {'execution': 'chunked' if diffusion else 'temporal_ensemble',
             'execute_steps': 8 if diffusion else 1,
             'temporal_ensemble_coeff': None if diffusion else .01}
+
+
+def record(config):
+    return {'version': VERSION, 'training_data': 'all_eligible_pack_episodes',
+            'budget_steps': config['steps'], 'checkpoint_selection': 'completed_last',
+            'validation_used_for_selection': False, **rollout_defaults(config)}

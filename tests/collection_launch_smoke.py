@@ -17,7 +17,10 @@ def port():
 
 def run(task='tray_to_platform', browser_check=False):
     from tasks.registry import get
+    from tasks.stages import stage_adapter
     selected = get(task)
+    page = "/" + stage_adapter(selected,"collection").page
+    single = selected.manifest["schema"]["action_dim"] == 7
     web,backend=port(),port()
     errors=[]
     def launch():
@@ -39,7 +42,7 @@ def run(task='tray_to_platform', browser_check=False):
         else:raise TimeoutError('collection launch/proxy')
         assert Path(status['project_root']).resolve()==ROOT
         assert not status['recording']
-        for path in ['/dual_arm.html','/dual-arm-app.js','/models/gesture_recognizer.task',
+        for path in [page, '/single-arm-app.js' if single else '/dual-arm-app.js','/models/gesture_recognizer.task',
                      '/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs']:
             with urllib.request.urlopen(base+path,timeout=10) as r:
                 report[path]={'status':r.status,'bytes':len(r.read())}
@@ -47,7 +50,7 @@ def run(task='tray_to_platform', browser_check=False):
         time.sleep(1)
         if browser_check:
             subprocess.run([sys.executable, '-X', 'utf8', str(ROOT/'tests/collection_browser_smoke.py'),
-                            '--url', base+'/dual_arm.html'], cwd=ROOT, check=True, timeout=60)
+                            '--url', base+page], cwd=ROOT, check=True, timeout=60)
             report['browser_connected'] = True
         # Exercise real preview rendering, source age and proxy header forwarding.
         previews={}

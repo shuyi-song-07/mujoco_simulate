@@ -1,0 +1,46 @@
+{
+  "model_name": "vit_small_patch16_dinov3.lvd1689m",
+  "repository": "timm/vit_small_patch16_dinov3.lvd1689m",
+  "revision": "3bf4720a82ec2066db88137180ff1f83a675cef0",
+  "library": "timm==1.0.22",
+  "license": "DINOv3 License",
+  "pretraining_data": "LVD-1689M",
+  "files": {
+    "model.safetensors": {
+      "sha256": "2a1ec16ae28ffa07bc0ead0241ee7df9fc26451fe6f9f839b7b3afa0a906b040",
+      "bytes": 86362376,
+      "url": "https://huggingface.co/timm/vit_small_patch16_dinov3.lvd1689m/resolve/3bf4720a82ec2066db88137180ff1f83a675cef0/model.safetensors"
+    },
+    "config.json": {
+      "sha256": "8eb1eeb3a94a3faddfcdd9ae693607a9cd9c8b91c34381578f7f0a48ce454eef",
+      "bytes": 670,
+      "url": "https://huggingface.co/timm/vit_small_patch16_dinov3.lvd1689m/resolve/3bf4720a82ec2066db88137180ff1f83a675cef0/config.json"
+    },
+    "LICENSE.md": {
+      "sha256": "25d122eb8f5b880fd23c736fb6ea8018ee45c12237e00b8a86d14c653904999e",
+      "bytes": 7503,
+      "url": "https://huggingface.co/timm/vit_small_patch16_dinov3.lvd1689m/resolve/3bf4720a82ec2066db88137180ff1f83a675cef0/LICENSE.md"
+    }
+  },
+  "preprocessing": {
+    "rgb_range": [
+      0,
+      1
+    ],
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "patch_size": 16,
+    "resize": "none inside encoder",
+    "padding": "replicate right/bottom to multiple of 16 after existing task crop",
+    "output": "normalized dense patch tokens, CLS/register tokens excluded"
+  },
+  "downloaded_for": "paperA dinov3_vits16_frozen experiment"
+}

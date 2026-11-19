@@ -183,22 +183,23 @@ def load_scene_provenance(pack_dir, raw_root=None):
         if not path.is_file() or _sha(path) != source["sha256"]:
             raise ValueError(f"Raw source metadata missing or changed: {path}")
         metadata = _read(path)
-        from tasks.data_schema import schema_for, SINGLE
+        from tasks.data_schema import schema_for, SINGLE, PICK
         layout = schema_for(manifest)
         if single_view:
             if (metadata.get("state_names") != layout.state_names or metadata.get("action_names") != layout.action_names
                     or metadata.get("action_units") != ["m", "m", "m", "rad", "rad", "rad", "m"]*len(layout.arm_order)):
                 raise ValueError("Frozen source state/action fields or units differ from the policy")
-        if layout == SINGLE:
+        if layout in (SINGLE, PICK):
+            policy, initial = ('push_locked_v1','closed') if layout == SINGLE else ('palm_fist_level_v2','open')
             # Its camera definition and fixed-closed policy are intentionally
             # not accepted by the dual-arm configuration parser. Preserve the
             # hash-verified frozen task config; validate its explicit contract.
             config = copy.deepcopy(metadata['config'])
-            if (schema_for(config) != SINGLE or config.get('recording', {}).get('schema_version') != SINGLE.version
-                    or config.get('gesture_control', {}).get('gripper_trigger_policy') != 'push_locked_v1'
-                    or config.get('scene', {}).get('initial_gripper') != 'closed'
+            if (schema_for(config) != layout or config.get('recording', {}).get('schema_version') != layout.version
+                    or config.get('gesture_control', {}).get('gripper_trigger_policy') != policy
+                    or config.get('scene', {}).get('initial_gripper') != initial
                     or config.get('task_binding') != manifest.get('task_binding')):
-                raise ValueError('Frozen single Push-T configuration/schema mismatch')
+                raise ValueError('Frozen single-arm configuration/schema mismatch')
         else:
             config = load_config(metadata["config"])
         if config_hash(config) != metadata["config_hash"]:

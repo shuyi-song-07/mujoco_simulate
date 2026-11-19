@@ -47,10 +47,13 @@ class DiffusionConfig:
     inference_steps: int = 100
     clip_sample: bool = True
     backbone_weights: str | None = None
+    vision: dict | None = None
     variant: str = "baseline"
     gesture_weight: float = 0.1
 
     def __post_init__(self) -> None:
+        from training.vision.config import validate_vision
+        validate_vision(self.vision, self.variant)
         if self.variant not in ("baseline", "gesture"):
             raise ValueError("Diffusion variant must be baseline or gesture")
         if (isinstance(self.gesture_weight, bool) or not isinstance(self.gesture_weight, (int, float))
@@ -142,7 +145,7 @@ class DiffusionPolicy(nn.Module):
     or an output-length reduction. The rollout executes plan[:, :action_horizon].
     """
 
-    def __init__(self, config: DiffusionConfig | None = None) -> None:
+    def __init__(self, config: DiffusionConfig | None = None, *, load_pretrained=True) -> None:
         super().__init__()
         self.config = config or DiffusionConfig()
         c = self.config
@@ -153,22 +156,26 @@ class DiffusionPolicy(nn.Module):
         else:
             self.crop_randomizer = CropRandomizer(shape, *c.crop_shape, num_crops=1, pos_enc=False)
             visual_shape = (3, *c.crop_shape)
-        self.visual_encoder = VisualCore(
-            input_shape=visual_shape, backbone_class="ResNet18Conv",
-            backbone_kwargs={"pretrained": False, "input_coord_conv": False},
-            pool_class="SpatialSoftmax", pool_kwargs={
-                "num_kp": c.spatial_keypoints, "learnable_temperature": False,
-                "temperature": c.spatial_temperature, "noise_std": 0.0, "output_variance": False},
-            flatten=True, feature_dimension=c.feature_dim)
-        if c.backbone_weights is not None:
-            from torchvision.models import resnet18
-            path = Path(c.backbone_weights)
-            if not path.is_file():
-                raise FileNotFoundError(f"Local ResNet18 weights not found: {path}")
-            backbone = resnet18(weights=None)
-            backbone.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
-            self.visual_encoder.backbone.nets = nn.Sequential(*list(backbone.children())[:-2])
-        _replace_batch_norm(self.visual_encoder)
+        if c.vision is not None:
+            from .vision import DINOv3VisualCore
+            self.visual_encoder = DINOv3VisualCore(c, visual_shape, load_pretrained=load_pretrained)
+        else:
+            self.visual_encoder = VisualCore(
+                input_shape=visual_shape, backbone_class="ResNet18Conv",
+                backbone_kwargs={"pretrained": False, "input_coord_conv": False},
+                pool_class="SpatialSoftmax", pool_kwargs={
+                    "num_kp": c.spatial_keypoints, "learnable_temperature": False,
+                    "temperature": c.spatial_temperature, "noise_std": 0.0, "output_variance": False},
+                flatten=True, feature_dimension=c.feature_dim)
+            if load_pretrained and c.backbone_weights is not None:
+                from torchvision.models import resnet18
+                path = Path(c.backbone_weights)
+                if not path.is_file():
+                    raise FileNotFoundError(f"Local ResNet18 weights not found: {path}")
+                backbone = resnet18(weights=None)
+                backbone.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
+                self.visual_encoder.backbone.nets = nn.Sequential(*list(backbone.children())[:-2])
+            _replace_batch_norm(self.visual_encoder)
         self.denoiser = ConditionalTemporalUNet(c)
         self.noise_scheduler = make_noise_scheduler(c.diffusion_steps, c.clip_sample)
         if c.variant == "gesture":
@@ -178,7 +185,7 @@ class DiffusionPolicy(nn.Module):
 
     @property
     def backbone(self):
-        return self.visual_encoder.backbone.nets
+        return self.visual_encoder.backbone if self.config.vision is not None else self.visual_encoder.backbone.nets
 
     @property
     def spatial_pool(self):
@@ -186,7 +193,7 @@ class DiffusionPolicy(nn.Module):
 
     @property
     def image_projection(self):
-        return self.visual_encoder.nets[-1]
+        return self.visual_encoder.projection if self.config.vision is not None else self.visual_encoder.nets[-1]
 
     def encode_observations(self, images: Tensor, state: Tensor) -> Tensor:
         """Encode only chronological RGB and state; no target/label argument."""
@@ -212,7 +219,8 @@ class DiffusionPolicy(nn.Module):
             raise ValueError("images must be RGB in [0, 1]")
         frames = images.reshape(batch * c.observation_horizon, 3, *images.shape[-2:])
         # Upstream image-range normalization and original crop/VisualCore.
-        frames = frames * 2 - 1
+        if c.vision is None:
+            frames = frames * 2 - 1
         if self.crop_randomizer is not None:
             frames = self.crop_randomizer.forward_in(frames)
         # ObservationEncoder in the official hybrid applies ReLU after VisualCore.

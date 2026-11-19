@@ -1,0 +1,43 @@
+{
+  "task_id": "pick_place_variation",
+  "display_name": "单臂红色方块放置至白色圆盘",
+  "status": "ready",
+  "source_revision": "d6a3dde40d06ea0fa868d23ca1ea2e3b85af7a7c",
+  "version": "1.0.0",
+  "scene_id": "PICK_PLACE_VARIATION",
+  "scene_config": "tasks/pick_place_variation/scene.json",
+  "model_xml": "tasks/pick_place_variation/assets/scene.xml",
+  "mesh_directory": "simulation/mujoco/assets/franka_emika_panda/assets",
+  "controller": "single_panda_pick_v1",
+  "schema": {
+    "state": "single_panda_q7_yaw_width_m_s9",
+    "action": "single_base_xyz_rpy_width_m_a7",
+    "observation": "oblique_rgb",
+    "state_dim": 9,
+    "action_dim": 7
+  },
+  "arm_order": [
+    "left"
+  ],
+  "hooks": {
+    "initial_state": "tasks.pick_place_variation.scene:initial_state",
+    "configure_xml": "tasks.pick_place_variation.scene:configure_xml",
+    "reset": "tasks.pick_place_variation.scene:reset",
+    "collection_success": "tasks.pick_place_variation.success:collection_success",
+    "rollout_monitor": "tasks.pick_place_variation.success:rollout_monitor",
+    "preflight": "tasks.pick_place_variation.scene:preflight",
+    "dataset_adapter": "tasks.pick_place_variation.scene:dataset_adapter"
+  },
+  "source_files": [
+    "tasks/pick_place_variation/scene.py",
+    "tasks/pick_place_variation/layout.py",
+    "tasks/pick_place_variation/ik.py",
+    "tasks/pick_place_variation/success.py",
+    "tasks/pick_place_variation/controller.py",
+    "tasks/pick_place_variation/evaluation.json",
+    "simulation/mujoco/single_arm/task_controller.py"
+  ],
+  "evaluation_config": "tasks/pick_place_variation/evaluation.json",
+  "cameras": "Dataset-era 145-degree overview as oblique plus operator cameras.",
+  "initialization": "Seeded reachable cube and three distractors with randomized sizes, separated from circular goal."
+}

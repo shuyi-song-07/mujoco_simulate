@@ -6,7 +6,7 @@ import time
 import numpy as np
 from simulation.mujoco.dual_arm.action_contract import V2, ACTION_NAMES_V2
 from .recording_policy import physical_change
-from tasks.data_schema import schema_for, SINGLE
+from tasks.data_schema import schema_for, SINGLE, PICK
 
 DERIVATION_VERSION = "physical-index-v2"
 CONTROL_INTERFACE_VERSION = "grasp-hold-release-v1"
@@ -199,6 +199,7 @@ def terminal_snapshot(r, outcome):
     if s is None:s=r.controller.snapshot()
     previous=r.last_training_snapshot
     fields=('time','state','action','qpos','qvel','ctrl','body_pos','body_quat')
+    if 'box_half_sizes_m' in s: fields += ('box_half_sizes_m',)
     np.savez_compressed(r.pending/'terminal_snapshot.npz',**{k:s[k] for k in fields})
     report={'outcome':outcome,'time':s['time'],'last_raw_frame':r.frames-1,
             'last_raw_time':previous['time'] if previous else None,
@@ -339,6 +340,15 @@ def paper_metadata(recorder, metadata):
             release_authorization_semantics={'version':'push-locked-no-release-v1',
                 'raw_intent':'v3 Z_OPEN flag denotes palm input only', 'authorization':'none; gripper locked closed'},
             policy_compatibility='Single S9/A7 Push-T with locked gripper; cannot load dual-arm checkpoints')
+    if schema == PICK:
+        from tasks.data_schema import descriptor
+        result.update(**descriptor(schema), state_names=schema.state_names, action_names=schema.action_names,
+            action_units=['m']*3+['rad']*3+['m'], state_units=['rad']*8+['m'], field_order='left_only',
+            gripper_max_width_m=[float(c.left.max_gripper_width_m)],
+            policy_compatibility='S9 and base-frame metric A7 with continuous gripper width')
+        for key, field in [('release_intent_contract','release_intent'), ('interaction_mode_contract','interaction_mode')]:
+            result[key].update(names=['left.'+field],shape=[1],required_for_policy=False)
+    if schema in (SINGLE, PICK):
         result['joint_mapping']['left'].update(
             additional_joint_names=['left_gripper_yaw_joint'],
             additional_qpos_indices=[int(c.model.jnt_qposadr[c.model.joint('left_gripper_yaw_joint').id])])

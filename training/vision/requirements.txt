@@ -1,0 +1,3 @@
+# Optional vision experiment dependency; keep the project's existing Torch stack.
+timm==1.0.22
+safetensors==0.8.0

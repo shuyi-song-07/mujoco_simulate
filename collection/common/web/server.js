@@ -25,6 +25,8 @@ if (selectedTask && !/^[a-z][a-z0-9_]*$/.test(selectedTask)) throw Error("Invali
 const taskDirectories = selectedTask ? [selectedTask] : readdirSync(join(projectRoot, "collection"), {withFileTypes:true}).filter(e=>e.isDirectory() && e.name!=="common").map(e=>e.name);
 for (const task of taskDirectories) registerWebDirectory(join(projectRoot, "collection", task, "web"));
 
+if (selectedTask === "pick_place_variation") registerWebDirectory(join(projectRoot, "collection/push_t/web"));
+
 const backendPort = Number(process.env.DUAL_BACKEND_PORT) || 5014;
 const serverSha256 = createHash("sha256").update(readFileSync(fileURLToPath(import.meta.url))).digest("hex");
 const mimeTypes = {

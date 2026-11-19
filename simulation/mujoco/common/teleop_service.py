@@ -32,7 +32,7 @@ from .session_diagnostics import SessionDiagnostics
 from .recording_timeline import capture_paper, paper_metadata, terminal_snapshot, compact_event
 from .render_workers import CAMERAS, STATE_NAMES, ACTION_NAMES, recording_worker, preview_worker, sync_operator_view
 from .training_camera import recording_camera_names, training_camera_metadata
-from tasks.data_schema import schema_for, SINGLE
+from tasks.data_schema import schema_for, SINGLE, PICK
 from tasks.runtime import create_controller
 from common.layout import logical_source_path
 
@@ -51,7 +51,7 @@ def validate_recording_initial_state(status, paper_recording):
     if level:
         empty = (contact.get('state') == 'FREE' and contact.get('ever_dual') is False
             and all(len(status.get('contacts', {}).get(f'{s}_fingers', [])) == 2
-                and all(v is False for v in status['contacts'][f'{s}_fingers']) for s in ('left', 'right')))
+                and all(v is False for v in status['contacts'][f'{s}_fingers']) for s in status.get('arm_order', ('left','right'))))
         if status.get('task_state') != 'PREGRASP' or not empty:
             raise ValueError('Start before grasping with no finger contact; reset the scene before recording')
     else:
@@ -129,7 +129,7 @@ class DualArmRecorder:
         if self.controller.contact_control and self.controller.contact_control.rate_control:
             self.controller.contact_control.set_input_clock(time.monotonic, "server_monotonic")
         self.controller.set_episode_timeout_enabled(False)
-        self.paper_recording = bool(self.controller.continuous_task and self.config['recording'].get('schema_version') in ('task3-papera-v2', SINGLE.version))
+        self.paper_recording = bool(self.controller.continuous_task and self.config['recording'].get('schema_version') in ('task3-papera-v2', SINGLE.version, PICK.version))
         self.config_hash = hashlib.sha256(json.dumps(self.config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         self.session = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         base = Path(args.dataset_root).resolve() if args.dataset_root else ROOT / "datasets" / self.task.id / self.session
@@ -276,7 +276,7 @@ class DualArmRecorder:
 
     def update_status(self):
         self.status = jsonable({
-            "ok": True, "service": "mujoco-task3-recorder", "task_mode": "single_arm" if schema_for(self.config) == SINGLE else "dual_arm",
+            "ok": True, "service": "mujoco-task3-recorder", "task_mode": "single_arm" if len(schema_for(self.config).arm_order) == 1 else "dual_arm",
             **self.controller.get_status(), "recording": self.recording, "saving": self.saving,
             "episode_end": getattr(self, "episode_end", None) if self.recording else None,
             "frames": self.frames, "saved_success": self.saved_success, "saved_failure": self.saved_failure,
@@ -566,7 +566,7 @@ class DualArmRecorder:
             ready = (isinstance(aperture, dict) and
                 (aperture == {'phase':'NOT_REQUIRED', 'reason':'categorical_rate_control'} if rate else aperture.get('phase') == 'READY'))
             if not self.telemetry.get('calibrated') or not ready:
-                    raise ValueError(('Bind the control hand before recording' if schema_for(self.config) == SINGLE else 'Bind both hands before recording') if rate else
+                    raise ValueError(('Bind the control hand before recording' if len(schema_for(self.config).arm_order) == 1 else 'Bind both hands before recording') if rate else
                     'Bind both hands and complete aperture calibration before recording')
         self.recording_calibration = copy.deepcopy(self.telemetry.get('aperture_calibration'))
         operator_control = self.telemetry.get("operator_control")
@@ -669,7 +669,7 @@ class DualArmRecorder:
         self.update_status()
         try:
             self.record_commands.put({"type": "save", "outcome": outcome, "root": str(self.roots[outcome]),
-                                      "repo_id": ("local/papera_push_t" if schema_for(self.config) == SINGLE else "local/task3_dual_arm") + ("_failures" if outcome == "failure" else ""),
+                                      "repo_id": ("local/papera_" + self.config["task_binding"]["task_id"] if len(schema_for(self.config).arm_order) == 1 else "local/task3_dual_arm") + ("_failures" if outcome == "failure" else ""),
                                       "metadata": self.metadata(outcome)})
             result = self.wait_reply("saved")
             self.finish_research_log()
@@ -1002,7 +1002,7 @@ class DualArmRecorder:
             interruption = getattr(self,'release_input_interruption',None)
             self.release_input_interruption = None
         if interruption and interruption[0] == self.control_epoch:
-            if schema_for(self.config) == SINGLE:
+            if len(schema_for(self.config).arm_order) == 1:
                 self.hand_input_guard.invalidate()
             contact = getattr(self.controller,'contact_control',None)
             if contact:

@@ -42,8 +42,11 @@ class ACTConfig:
     dropout: float = 0.1
     stage_classes: int = 10
     backbone_weights: str | None = None
+    vision: dict | None = None
 
     def __post_init__(self):
+        from training.vision.config import validate_vision
+        validate_vision(self.vision, self.variant)
         if self.variant not in VARIANTS:
             raise ValueError(f"Unknown variant {self.variant!r}; expected {VARIANTS}")
         for name in ("state_dim", "action_dim", "num_cameras", "chunk_size", "hidden_dim",
@@ -69,22 +72,26 @@ class LossWeights:
     stage: float = 1.0
 
 
-def build_official_model(c):
+def build_official_model(c, *, load_pretrained=True):
     """Assemble original components with local-only weight loading.
 
     Official Backbone() implicitly downloads pretrained weights. Constructing
     its original BackboneBase with the same ResNet/FrozenBN avoids network I/O.
     No early ResNet layer is frozen: upstream's freeze loop is commented out.
     """
-    resnet = resnet18(weights=None, norm_layer=FrozenBatchNorm2d)
-    if c.backbone_weights is not None:
-        path = Path(c.backbone_weights)
-        if not path.is_file():
-            raise FileNotFoundError(f"Local ResNet18 weights not found: {path}")
-        resnet.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
-    backbone = BackboneBase(resnet, train_backbone=True, num_channels=512, return_interm_layers=False)
-    joined = Joiner(backbone, PositionEmbeddingSine(c.hidden_dim // 2, normalize=True))
-    joined.num_channels = 512
+    if c.vision is not None:
+        from .vision import build_backbone
+        joined = build_backbone(c, load_pretrained=load_pretrained)
+    else:
+        resnet = resnet18(weights=None, norm_layer=FrozenBatchNorm2d)
+        if load_pretrained and c.backbone_weights is not None:
+            path = Path(c.backbone_weights)
+            if not path.is_file():
+                raise FileNotFoundError(f"Local ResNet18 weights not found: {path}")
+            resnet.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
+        backbone = BackboneBase(resnet, train_backbone=True, num_channels=512, return_interm_layers=False)
+        joined = Joiner(backbone, PositionEmbeddingSine(c.hidden_dim // 2, normalize=True))
+        joined.num_channels = 512
     transformer = Transformer(d_model=c.hidden_dim, nhead=c.heads,
         num_encoder_layers=c.encoder_layers, num_decoder_layers=c.decoder_layers,
         dim_feedforward=c.feedforward_dim, dropout=c.dropout, activation="relu",
@@ -110,11 +117,11 @@ def build_official_model(c):
 
 class ACTPolicy(nn.Module):
     """Original ACT graph plus noninvasive observation auxiliary heads."""
-    def __init__(self, config=None):
+    def __init__(self, config=None, *, load_pretrained=True):
         super().__init__()
         self.config = config or ACTConfig()
         c = self.config
-        self.model = build_official_model(c)
+        self.model = build_official_model(c, load_pretrained=load_pretrained)
         # These heads never enter the original ACT forward graph, and their
         # initialization does not advance the baseline model's random stream.
         with torch.random.fork_rng(devices=[]):
@@ -186,7 +193,8 @@ class ACTPolicy(nn.Module):
             lambda _module,_inputs,value: pooled.append(value.mean(dim=(-2,-1))))
         try:
             action,pad_logits,(mu,logvar) = self.model(state,
-                (images-self.image_mean)/self.image_std, None, cleaned, is_pad if cleaned is not None else None)
+                (images-self.image_mean)/self.image_std if c.vision is None else images,
+                None, cleaned, is_pad if cleaned is not None else None)
         finally:
             handle.remove()
         if mu is None:

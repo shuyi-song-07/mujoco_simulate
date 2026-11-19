@@ -64,7 +64,7 @@ def source_prepared_fixture(root, excluded=()):
                 metadata_paths.append(str(metadata.resolve()))
             prepared.write_json(run / 'manifest.json', manifest)
             proof = {'metadata_paths': metadata_paths, 'config_differences': [
-                {'path': 'gesture_control.close_score_min', 'current': .8, 'recorded': .6},
+                {'path': 'gesture_control.close_score_min', 'current': collection['gesture_control']['close_score_min'], 'recorded': .6},
                 {'path': 'gesture_control.left_close_score_min', 'current': None, 'recorded': .5},
                 {'path': 'gesture_control.open_score_min', 'current': .55, 'recorded': .5},
             ]}

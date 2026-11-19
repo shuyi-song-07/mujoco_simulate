@@ -38,7 +38,7 @@ def dataset_features(width=640, height=480, schema_version=None, *, config=None)
         "action": {"dtype": "float32", "shape": (14,), "names": ACTION_NAMES_V2 if schema_version == V2 else ACTION_NAMES},
     }
     schema = schema_for(config)
-    if schema == SINGLE:
+    if len(schema.arm_order) == 1:
         features['observation.state'].update(shape=(schema.state_dim,), names=schema.state_names)
         features['action'].update(shape=(schema.action_dim,), names=schema.action_names)
     features.update({f"observation.images.{name}": {
@@ -94,6 +94,13 @@ def apply_snapshot(model, data, snapshot):
     data.ctrl[:] = snapshot["ctrl"]
     data.time = float(snapshot["time"])
     mujoco.mj_forward(model, data)
+
+
+def restore_controller_snapshot(controller, snapshot):
+    restore = getattr(controller, 'restore_render_layout', None)
+    if restore is not None:
+        restore(snapshot)
+    apply_snapshot(controller.model, controller.data, snapshot)
 
 
 def robot_geom_ids(model):
@@ -173,6 +180,8 @@ def _flush_snapshots(directory, snapshots, start):
         return len(snapshots)
     fields = ("qpos", "qvel", "ctrl", "body_pos", "time", "state", "action")
     block = snapshots[start:]
+    if "box_half_sizes_m" in block[0]:
+        fields += ("box_half_sizes_m",)
     if all("body_quat" in frame for frame in block):
         fields += ("body_quat",)
     np.savez_compressed(directory / f"snapshots_{start:06d}.npz",
@@ -295,7 +304,7 @@ def recording_worker(config, command_queue, reply_queue):
                     inspection = InspectionVideos(destination / f"episode_videos/episode_{episode_index:06d}", fps, width, height, camera_names)
                 try:
                     for index, snapshot in enumerate(frames):
-                        apply_snapshot(controller.model, controller.data, snapshot)
+                        restore_controller_snapshot(controller, snapshot)
                         images = renderer.render(controller.data)
                         dataset.add_frame({
                             "observation.state": np.asarray(snapshot["state"], dtype=np.float32),
@@ -354,7 +363,7 @@ def preview_worker(config, snapshots, outputs, ready):
                 break
             # Metadata belongs to previews only, never to recording snapshots.
             metadata = snapshot['_preview']
-            apply_snapshot(controller.model, controller.data, snapshot)
+            restore_controller_snapshot(controller, snapshot)
             images = renderer.render(controller.data, operator_view=config)
             jpegs = {}
             for name, frame in images.items():

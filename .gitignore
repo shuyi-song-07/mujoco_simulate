@@ -9,3 +9,6 @@ outputs/**
 !outputs/.gitkeep
 # The selected pinned MediaPipe/WASM and ResNet18 runtime assets are versioned.
 *.log
+# Downloaded DINOv3 weights stay local; SOURCE/config/license are tracked.
+/assets/models/dinov3_vits16/*.safetensors
+/assets/models/dinov3_vits16/*.part

@@ -452,7 +452,7 @@ def audit_episode(episode: dict, check_videos: bool = True) -> dict:
         n = len(rows)
         check(n > 0, "empty_episode")
         check(m.get("schema_version") == shared.get("schema_version") == schema_for().version, "schema_mismatch")
-        check(m.get("gripper_trigger_policy") in ({"push_locked_v1"} if len(SIDES) == 1 else POLICIES), "unsupported_gripper_trigger_policy")
+        check(m.get("gripper_trigger_policy") in ({"palm_fist_level_v2"} if m.get("schema_version") == "single-panda-pick-v1" else {"push_locked_v1"} if len(SIDES) == 1 else POLICIES), "unsupported_gripper_trigger_policy")
         check(m.get("control_interface_version") == "gesture-rate-gripper-v3", "unsupported_control_interface")
         check(info.get("fps") == 30, "requires_30hz")
         check(m.get("sampling_policy", {}).get("version") == "raw_fixed_phase_v2", "raw_sampling_policy_mismatch")

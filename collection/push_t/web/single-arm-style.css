@@ -9,6 +9,7 @@ main { max-width:none; padding:16px 22px; }
 .recording-toolbar { margin:10px 0; }
 .record-buttons { display:flex; flex-wrap:wrap; margin:0; }
 .record-buttons button { flex:1 1 100px; }
+.record-buttons [data-command="record_stop"]:enabled { color:var(--blue); border-color:var(--blue); }
 .camera-frame { width:100%; aspect-ratio:4/3; }
 .camera-frame video,.camera-frame canvas { object-fit:contain; }
 .hand-cards { grid-template-columns:1fr; }

@@ -17,6 +17,8 @@ MODULES=[
     'tests.test_native_source_paths',
     'tests.test_baseline_campaign',
     'tests.test_fixed_last_protocol',
+    'tests.papera.test_dinov3_backbone',
+    'tests.papera.test_dinov3_policy_integration',
     *['tests.task3.'+n for n in (
         'test_sequence_stitching','test_event_continuity','test_adjacent_stationarity','test_three_frame_curation','test_wait_compression',
         'test_height_protection','test_terminal_tail','test_push_task_evidence','test_push_completion_cutoff','test_frame_evidence',
@@ -31,7 +33,7 @@ MODULES=[
         'test_reference_compatibility','test_checkpoint_candidates','test_check_training_pack','test_diffusion_model',
         'test_diffusion_data','test_diffusion_training','test_diffusion_rollout','test_diffusion_official',
         'test_rollout_collection_sources','test_rollout_checkpoint_selection','test_rollout_lock',
-        'test_rollout_candidates','test_gesture_auxiliary','test_gesture_continuation',
+        'test_rollout_candidates','test_gesture_auxiliary','test_gesture_continuation','test_fixed_last_continuation',
         'test_loss_reporting','test_training_plots','test_policy_comparison','test_smoke_continuation_guard','test_rollout_reporting',
         'test_single_arm_act','test_single_arm_diffusion','test_single_push_executor','test_learning_layout')]
 ]
@@ -43,7 +45,7 @@ if __name__=='__main__':
            'tests.task3.test_control_computation','tests.task3.test_push_retreat','tests.task3.test_push_contact_semantics','tests.task3.test_episode_completion',
            'tests.task3.test_preview_cameras', 'tests.task3.test_h_push_success',
            'tests.h_frame_push_transport', 'tests.push_r_transport', 'tests.task3.test_single_push_t',
-           'tests.task3.test_single_push_guard', 'tests.task3.test_single_ui_contract'] if collection_only else MODULES
+           'tests.task3.test_single_push_guard', 'tests.task3.test_single_ui_contract', 'tests.task3.test_single_pick_place'] if collection_only else MODULES
     if '--with-upstream' in sys.argv and not collection_only:
         names = [*names, 'tests.papera.test_act_official']
     result=unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loadTestsFromNames(names))

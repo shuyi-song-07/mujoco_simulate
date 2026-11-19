@@ -3,6 +3,8 @@ import { SingleInteractionState, recordingButtons, continuousPacket, singleTelem
   createSingleJournal, logSingleControlResult, operationExplicitlyRejected } from './single-interaction-state.js';
 
 const $=id=>document.getElementById(id),api='/api/dual';
+const taskId=document.documentElement?.dataset?.task || "push_t";
+const placement=taskId==="pick_place_variation";
 const video=$('webcam'),canvas=$('output-canvas'),ctx=canvas.getContext('2d');
 const clientId=`single-${crypto.randomUUID()}`;
 const engine=new SingleInteractionState();
@@ -13,11 +15,12 @@ let operation=null,lastSaved=null,operationError='',shutdown=false,healthFlight=
 const eventQueue=[],views=['oblique','top','front'],previews={};
 const labels={oblique:'斜视 · 模型输入 oblique',top:'正上方 · XY 对准',front:'辅助侧视 · 高度'};
 const reasonText={binding_required:'请将唯一一只控制手张掌，完整留在内框内。',binding_in_progress:'保持张掌和手腕稳定，正在绑定。',binding_complete:'已绑定。先换为 I Love You 或握拳，解除绑定保护。',binding_gesture_released:'绑定完成，正在建立控制基准。',operator_pause:'手动暂停。可移动手回中；点击恢复后重新建立基准。',tracking_recovery:'正在确认连续可信的新画面，夹爪与移动目标保持。',gesture_mode_confirmation:'等待当前手势稳定。',gesture_motion_baseline:'已建立手腕基准，继续移动即可。',unknown_gesture:'未分配手势，保持不动；可以将手移回画面中央。',hand_lost:'控制手未可信识别，保持不动；完整入镜后恢复。',stale_recognition:'识别画面过期，保持不动。',out_of_order_measurement:'识别顺序异常，等待新画面。',camera_stalled:'摄像头识别中断，保持不动；画面恢复后自动建立新基准。',xy_motion:'I Love You：手腕控制 XY，夹爪保持闭合。',z_motion:'手腕上下控制 Z，夹爪保持闭合。',backend_session_changed:'仿真已重连，请重新张掌绑定。',scene_reset:'场景已更新，控制手恢复识别后自动建立新基准。'};
+if(placement){reasonText.xy_motion='手腕控制 XY，保持当前爪宽。';reasonText.z_motion='手腕控制高度，张掌打开、握拳闭合。';}
 const gestureText={ILoveYou:'I Love You',Open_Palm:'张掌',Closed_Fist:'握拳',None:'未知手势'};
 
 function context() {return {camera:cameraSettings,display_mirrored:true,inference_mirrored:false,frame_crop:'none_in_application',
   hand_selection:'single_bound_raw_label',bound_raw_label:engine.boundLabel,arm_order:['left'],
-  control_protocol:'gesture-rate-gripper-v3',gripper_trigger_policy:'push_locked_v1',
+  control_protocol:'gesture-rate-gripper-v3',gripper_trigger_policy:placement?'palm_fist_level_v2':'push_locked_v1',
   filter_and_mapping:{...engine.parameters,motion_speed_scale:Number($('motion-speed').value)},
   config_hash:runtime.config_hash??null,model:'models/gesture_recognizer.task',delegate:'CPU'};}
 async function jsonRequest(path,body,timeout=5000) {
@@ -53,11 +56,13 @@ async function pump() {
       // Two absent event IDs must not classify camera input as a button event.
       const manual=input.command==='pause'||Boolean(operation?.eventId&&operation.eventId===input.eventId);
       const packet=stamped(manual?{...input,sentAt:Date.now()}:input);
-      journal.add('dispatch',{event_id:packet.eventId,measurement_id:packet.measurement_id??null,command:packet.command,packet},context());
+      // The backend logs the exit itself. Its web journal is sealed before this request.
+      const exiting = packet.command === 'record_stop';
+      if (!exiting) journal.add('dispatch',{event_id:packet.eventId,measurement_id:packet.measurement_id??null,command:packet.command,packet},context());
       let response;
       try {response=await jsonRequest('control',packet,3000);}
       catch(error) {
-        logSingleControlResult(journal,{event_id:packet.eventId,error:String(error)},context());
+        if (!exiting) logSingleControlResult(journal,{event_id:packet.eventId,error:String(error)},context());
         if(operation?.eventId===packet.eventId) {
           if(operationExplicitlyRejected(error)) {
             finishOperation(`操作未受理：${error.response?.reason??error.message}。核对状态后可重试。`);
@@ -66,7 +71,7 @@ async function pump() {
         else {engine.interrupt('tracking_recovery');latestInput=null;}
         break;
       }
-      logSingleControlResult(journal,{event_id:packet.eventId,response},context());
+      if (!exiting) logSingleControlResult(journal,{event_id:packet.eventId,response},context());
       if(operation?.eventId===packet.eventId)operation.queued=true;
       if(response.ok===false||response.accepted===false) {
         operationError=response.reason??response.error??'请求未接受';
@@ -86,6 +91,14 @@ function clearContext(reason) {
   latestInput=null;eventQueue.length=0;lastSaved=null;
   for(const view of views) {if(previews[view])URL.revokeObjectURL(previews[view].url);delete previews[view];}
 }
+function finishExit(message) {
+  shutdown = true;
+  connected = false;
+  finishOperation(message);
+  if (stream) stopCamera();
+  $('camera-button').disabled = true;
+  $('notice').textContent = message;
+}
 function resolveOperation() {
   if(!operation?.eventId)return;
   const results=[...(runtime.operation_results??[]),runtime.last_operation_result].filter(Boolean);
@@ -93,6 +106,7 @@ function resolveOperation() {
   if(result) {
     const name=operation.command;
     if(result.accepted===true||result.ok===true) {
+      if (name === 'record_stop') {finishExit('仿真已确认退出请求，可以关闭页面。');return;}
       if(['record_save','record_failure'].includes(name))lastSaved={kind:name==='record_save'?'成功':'失败',at:Date.now()};
       operationError=name==='record_start'?'已确认开始录制。':name==='record_discard'?'本轮已放弃。':name==='reset'?'场景已重置。':lastSaved?`已保存${lastSaved.kind}示范。重置场景后可开始下一轮。`:'操作已完成。';
     } else operationError=`操作未执行：${result.reason??result.error??'后端拒绝'}`;
@@ -109,22 +123,34 @@ async function pollHealth() {
   const requestEpoch=Date.now();
   try {
     const next=await jsonRequest('health');
-    if(next.config?.task_binding?.task_id!=='push_t'&&next.task_id!=='push_t')throw Error('此页面需要启动 push_t 任务');
+    if((next.config?.task_binding?.task_id ?? next.task_id)!==taskId)throw Error(`此页面需要启动 ${taskId} 任务`);
     if(runtime.session&&(runtime.session!==next.session||runtime.control_epoch!==next.control_epoch))clearContext(runtime.session!==next.session?'backend_session_changed':'scene_reset');
+    if (operation && next.session !== operation.session) finishOperation('仿真会话已更换，请核对新场景后再操作。');
     runtime={...next,clock_pair:{browser_request_epoch_ms:requestEpoch,browser_receive_epoch_ms:Date.now(),server_epoch_ms:next.server_epoch_ms??next.wall_time_ms??null,server_monotonic_ns:next.server_monotonic_ns??null}};
     engine.parameters={...engine.parameters,...(runtime.action_contract?.gesture_parameters??runtime.config?.gesture_control??{})};
     connected=true;resolveOperation();
-  } catch(error) {connected=false;latestInput=null;engine.interrupt('backend_session_changed');$('notice').textContent=String(error.message);}
+  } catch(error) {
+    connected=false;latestInput=null;
+    if (operation?.command === 'record_stop' && operation.queued &&
+        (error.status === 502 || error instanceof TypeError)) {
+      finishExit('退出请求已提交，仿真连接已关闭。');
+    } else {
+      engine.interrupt('backend_session_changed');$('notice').textContent=String(error.message);
+    }
+  }
   finally {healthFlight=false;render();}
 }
 function render() {
-  $('connection').textContent=connected?'仿真已连接':'仿真未连接';$('connection').dataset.state=connected?'active':'error';
+  $('connection').textContent=shutdown?'采集已结束':connected?'仿真已连接':'仿真未连接';$('connection').dataset.state=connected?'active':'error';
   $('task-state').textContent={PREGRASP:'准备推动',PUSHING:'推动中',DONE:'成功完成',FAIL:'失败'}[runtime.task_state]??runtime.task_state??'—';
   $('recording-state').textContent=runtime.saving?'正在保存':runtime.recording?`录制中 · ${runtime.frames??0} 帧`:lastSaved?`本轮已保存${lastSaved.kind}`:'练习 · 未录制';
   $('scenario-name').textContent=connected?`第 ${(runtime.scene_index??0)+1} 组 · 种子 ${runtime.seed??runtime.session_seed??'—'}`:'';
   $('dataset-counts').textContent=`成功 ${runtime.saved_success??0} / 失败 ${runtime.saved_failure??0}`;
   const flags=recordingButtons(runtime,connected,Boolean(operation));
   document.querySelectorAll('[data-command]').forEach(b=>{b.disabled=!flags[b.dataset.command];});
+  const exitButton = document.querySelector('[data-command="record_stop"]');
+  exitButton.title = shutdown ? '采集已结束。' : !connected ? '等待仿真连接。' : runtime.saving ? '请等待本条保存完成。'
+    : operation ? '上一项操作正在处理。' : runtime.recording ? '请先保存成功、保存失败或放弃本轮，再退出仿真。' : '当前可直接退出仿真。';
   $('pause-button').disabled=!connected||runtime.saving;
   $('pause-button').textContent=engine.manualPaused?'恢复控制':'暂停 / 重定位';
   $('unbind-hands').disabled=!engine.boundLabel||runtime.recording||runtime.saving;
@@ -135,10 +161,10 @@ function render() {
   $('hand-interaction').textContent=reasonText[engine.reason]??engine.reason;
   const terminal=['DONE','FAIL'].includes(runtime.task_state);
   const titles={XY_HOLD:'XY 平移',Z_OPEN:'Z 升降',Z_CLOSE:'Z 升降',HOLD:'保持 / 等待'};
-  $('control-status-title').textContent=!connected?'等待连接':runtime.saving?'正在保存':terminal?(runtime.task_state==='DONE'?'推动完成':'任务失败'):engine.manualPaused?'手动暂停':runtime.paused?'后端保持 / 等待':titles[lastNext?.mode??'HOLD'];
+  $('control-status-title').textContent=!connected?'等待连接':runtime.saving?'正在保存':terminal?(runtime.task_state==='DONE'?(placement?'放置完成':'推动完成'):'任务失败'):engine.manualPaused?'手动暂停':runtime.paused?'后端保持 / 等待':titles[lastNext?.mode??'HOLD'];
   $('control-status').dataset.state=terminal?'complete':!connected?'waiting':engine.manualPaused?'paused':lastNext?.mode!=='HOLD'&&lastNext?.mode?'active':'waiting';
   if(connected)$('notice').textContent=terminal?'任务结束，请保存或放弃本轮；未录制练习请重置场景。':runtime.paused&&!engine.manualPaused&&runtime.pause_reason?(reasonText[runtime.pause_reason]??`后端暂停：${runtime.pause_reason}`):(reasonText[engine.reason]??engine.reason);
-  $('control-recording-note').textContent=runtime.recording?'正在录制，完成后仍需手动点击保存。':lastSaved?'本轮数据已写入；并非退回“未录制练习”。':terminal?'这一轮未录制，无法事后保存为示范。':'';
+  $('control-recording-note').textContent=runtime.recording?'正在录制。请先保存成功、保存失败或放弃本轮，再结束采集。':lastSaved?'本轮数据已写入；并非退回“未录制练习”。':terminal?'这一轮未录制，无法事后保存为示范。':'';
   if(operation)$('record-feedback').textContent=runtime.saving?'正在写入视频和日志，请稍候。':operation.uncertain?operationError:'正在等待后端确认操作…';
   else if(operationError)$('record-feedback').textContent=operationError;
   $('backend-detail').textContent=`后端状态：${runtime.pause_reason??runtime.backend_input?.reason??'正常'}${runtime.preview_error?' · '+runtime.preview_error:''}`;
@@ -242,8 +268,9 @@ async function startCamera() {
 function stopCamera() {
   cameraGeneration++;const old=stream;stream=null;old?.getTracks().forEach(track=>track.stop());video.srcObject=null;
   worker?.terminate();worker=null;workerReady=false;workerBusy=false;
-  engine.reset();pause('camera_stalled');ctx.clearRect(0,0,canvas.width,canvas.height);
+  engine.reset();if (!shutdown) pause('camera_stalled');ctx.clearRect(0,0,canvas.width,canvas.height);
   $('camera-placeholder').hidden=false;$('camera-button').textContent='启动摄像头';
+  if (shutdown) return;
   journal.add('camera_event',{event:'camera_stopped',session:runtime.session,control_epoch:runtime.control_epoch},context());void flushJournal();
 }
 
@@ -256,6 +283,12 @@ async function operate(command) {
     // the save boundary forever. Already dispatched worker work must finish.
     if(command!=='record_start') {
       if(workerBusy) {const deadline=performance.now()+2000;while(workerBusy&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));if(workerBusy)throw Error('识别未结束，请停止摄像头后重试保存。');}
+    }
+    if (command === 'record_stop') {
+      const deadline = performance.now() + 5000;
+      while (packetFlight && performance.now() < deadline) await new Promise(r=>setTimeout(r,20));
+      if (packetFlight) throw Error('仍有控制请求等待回复，请稍后再退出。');
+      journal.add('camera_event',{event:'collection_exit_requested',event_id:pending.eventId},context());
     }
     const boundary=journal.freeze(Date.now());
     const barrier=await journal.flushBoundary(boundary);

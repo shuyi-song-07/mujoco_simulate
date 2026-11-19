@@ -410,7 +410,7 @@ The current Task3 model has only fixed finger-joint equalities and no mocap.
 """
     import mujoco
     import numpy as np
-    from simulation.mujoco.dual_arm.render_workers import apply_snapshot
+    from simulation.mujoco.common.render_workers import restore_controller_snapshot
     c, snapshot, row = controller, start["snapshot"], start["first_control"]
     if c.model.nmocap or not np.all(c.model.eq_type == mujoco.mjtEq.mjEQ_JOINT):
         raise ValueError("Demonstration initialization supports only fixed finger equalities and no mocap")
@@ -425,7 +425,7 @@ The current Task3 model has only fixed finger-joint equalities and no mocap.
             raise ValueError(f"Invalid demonstration initial snapshot: {key}")
     if not np.isfinite(snapshot["time"]) or abs(float(snapshot["time"])-row["sim_time"]) > 1e-8:
         raise ValueError("Demonstration initial snapshot/control times differ")
-    apply_snapshot(c.model, c.data, snapshot)
+    restore_controller_snapshot(c, snapshot)
     for arm in c.arms:
         saved = row["status"]["commanded_ee"][arm.side]
         arm.command_position = np.asarray(saved["position"], dtype=float).copy()
@@ -1111,6 +1111,13 @@ def main(argv=None):
         evaluation_output_root=f"outputs/rollout/{task.id}/{frozen['variant']}"
         if args.engineering:evaluation_output_root=f".local/checks/rollout/{task.id}/{frozen['variant']}"
         provenance=verify_run_provenance(run_path,args.checkpoint,verify_cache=True,allow_overfit=args.engineering)
+        if provenance.get('experiment_id'):
+            from training.vision.config import EXPERIMENT
+            if provenance['experiment_id'] != EXPERIMENT:
+                raise ValueError('Unknown vision experiment output profile')
+            algorithm = 'diffusion' if provenance.get('algorithm') == 'diffusion_policy' else 'act'
+            base = '.local/checks/rollout' if args.engineering else 'outputs/rollout'
+            evaluation_output_root = f'{base}/{task.id}/{algorithm}/{EXPERIMENT}'
         if provenance.get('algorithm') == 'diffusion_policy':
             from rollout.common.diffusion_policy import inference_metadata
             provenance = inference_metadata(provenance, settings)

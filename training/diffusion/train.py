@@ -54,6 +54,8 @@ def write_json(path, value):
 
 
 def validate_config(config):
+    from training.vision.config import validate_experiment
+    validate_experiment(config)
     variant = config.get('variant', config['model'].get('variant', 'baseline'))
     if variant not in ('baseline', 'gesture') or config['model'].get('variant', variant) != variant:
         raise ValueError('Diffusion variant must be consistent: baseline or gesture')
@@ -248,6 +250,8 @@ def gesture_arguments(model, batch):
 def snapshot_sources(output):
     paths = [ROOT/'training/diffusion'/name for name in ('model.py', 'data.py', 'train.py', 'schedule.py', 'candidates.py')]
     paths += [ROOT/'training/gesture_auxiliary.py']
+    from training.vision.config import source_paths
+    paths += source_paths('diffusion')
     paths += sorted(path for path in (ROOT/'training/diffusion/official').rglob('*')
                     if path.is_file() and '__pycache__' not in path.parts
                     and path.suffix != '.pyc')
@@ -326,9 +330,18 @@ def run(config, pack, task_id, *, output=None, resume=None, engineering=False,
         if device.type == 'cuda' and config['precision'] == 'bf16' and not torch.cuda.is_bf16_supported():
             raise RuntimeError('BF16 is unavailable; use precision=fp32')
         seed(config['seed'])
-        model = DiffusionPolicy(mc).to(device)
+        from training.vision.config import provenance as vision_provenance, verify_provenance as verify_vision
+        visual_record = None
+        if mc.vision is not None:
+            if resume:
+                visual_record = checkpoint["vision_provenance"]
+                verify_vision(visual_record, mc.vision, "diffusion")
+            else:
+                visual_record = vision_provenance(mc.vision, mc.backbone_weights, "diffusion")
+        model = DiffusionPolicy(mc, load_pretrained=not (resume and mc.vision is not None)).to(device)
         ema = EMA(model, config['ema'])
-        optimizer = torch.optim.AdamW(model.parameters(), lr=config['learning_rate'],
+        parameters = ([p for p in model.parameters() if p.requires_grad] if mc.vision is not None else model.parameters())
+        optimizer = torch.optim.AdamW(parameters, lr=config['learning_rate'],
             betas=tuple(config['betas']), weight_decay=config['weight_decay'])
         scheduler = get_cosine_schedule_with_warmup(optimizer, config['warmup_steps'], config['steps'])
         sampler = StatefulBatchSampler(len(train), config['batch_size'], config['seed'], prefetch_safe=True)
@@ -357,7 +370,10 @@ def run(config, pack, task_id, *, output=None, resume=None, engineering=False,
             reconcile_resume_logs(output, step)
             sources = checkpoint.get('source_sha256', {})
         else:
-            output = resolve(output) if output else resolve(config['output_root']) / task_id / 'diffusion' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+            output_root = resolve(config['output_root']) / task_id / 'diffusion'
+            if config.get('experiment_id'):
+                output_root = output_root / config['experiment_id']
+            output = resolve(output) if output else output_root / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
             if engineering and not output.resolve().is_relative_to((ROOT / '.local/checks').resolve()):
                 if output.is_relative_to(resolve(config['output_root'])):
                     output = ROOT / '.local/checks/diffusion' / output.name
@@ -372,6 +388,7 @@ def run(config, pack, task_id, *, output=None, resume=None, engineering=False,
                 'task_id': task_id, 'pack_path': str(pack), 'engineering': engineering,
                 'model_config': asdict(mc), 'config': config, 'contract': contract,
                 'variant': mc.variant, 'source_sha256': sources,
+                **({'vision_provenance': visual_record} if visual_record is not None else {}),
                 'runtime': {'python': sys.version, 'executable': sys.executable,
                     'torch': str(torch.__version__), 'device': str(device),
                     'implementation': IMPLEMENTATION,
@@ -422,6 +439,7 @@ def run(config, pack, task_id, *, output=None, resume=None, engineering=False,
                 'data_binding': dict(binding), 'model_config': asdict(mc),
                 'engineering': engineering, 'step': step, 'best_noise_mse': best,
                 'source_sha256': sources,
+                **({'vision_provenance': visual_record} if visual_record is not None else {}),
                 'candidate_signature': candidate_signature,
                 'model': model.state_dict(), 'ema': ema.model.state_dict(), 'ema_updates': ema.updates,
                 'ema_state': ema.state_dict(),

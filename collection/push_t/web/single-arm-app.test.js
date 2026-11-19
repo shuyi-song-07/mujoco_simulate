@@ -20,12 +20,14 @@ function setup() {
     eventQueue:[],views:[],previews:{},workerBusy:false,workerReady:true,shutdown:false,
     stream:{},video:{readyState:2,currentTime:0},lastVideoTime:0,lastResultAt:0,workerSentAt:0,
     performance:{now:()=>2000},Date,crypto:{randomUUID:()=>`operation-${sent.length}`},
+    context:()=>({}),packetFlight:false,$:()=>({}),stopCamera:()=>{},jsonRequest:async()=>{},
     render:()=>{},telemetry:()=>({}),queueEvent:packet=>sent.push(packet),requestAnimationFrame:()=>{},
-    journal:{freeze:()=>({}),flushBoundary:async()=>({})},
+    journal:{add(){},freeze:()=>({}),flushBoundary:async()=>({})},
   });
   for(const [start,end] of [
     ['function finishOperation(', 'async function pump('],
     ["function pause(reason=", 'async function pollHealth('],
+    ['async function pollHealth(', 'function render()'],
     ['async function cameraFrame(', 'async function startCamera('],
     ['async function operate(', "document.querySelectorAll('[data-command]').forEach(button=>"],
   ])runInContext(source.slice(source.indexOf(start),source.indexOf(end)),state);
@@ -89,4 +91,39 @@ test('backend restart requires binding again without creating a manual pause',()
   const s=setup();s.run("clearContext('backend_session_changed')");
   assert.equal(s.engine.boundLabel,null);assert.equal(s.engine.manualPaused,false);
   assert.equal(tick(s.engine,4000,.7).canSendControl,false);
+});
+
+test('idle exit completes when the acknowledged request closes the recorder before the next health poll',async()=>{
+  const s=setup();
+  await s.run("operate('record_stop')");
+  assert.equal(s.sent.at(-1).command,'record_stop');
+  s.state.operation.queued=true;
+  s.state.healthFlight=false;
+  s.state.jsonRequest=async()=>{throw Object.assign(Error('Recorder unavailable'),{status:502});};
+  await s.run('pollHealth()');
+  assert.equal(s.state.operation,null);
+  assert.equal(s.state.shutdown,true);
+  assert.equal(s.state.connected,false);
+  assert.match(s.state.operationError,/退出请求已提交/);
+});
+
+test('a disconnected poll cannot confirm an unsent exit or an in-flight save',async()=>{
+  for (const command of ['record_stop','record_failure']) {
+    const s=setup();
+    s.state.operation={command,eventId:'pending',queued:command==='record_failure'};
+    s.state.healthFlight=false;
+    s.state.jsonRequest=async()=>{throw Object.assign(Error('Recorder unavailable'),{status:502});};
+    await s.run('pollHealth()');
+    assert.equal(s.state.shutdown,false);
+    assert.equal(s.state.operation.command,command);
+  }
+});
+
+test('recording and saving prevent exit until the recorder is idle',async()=>{
+  const s=setup();
+  for (const [recording,saving] of [[true,false],[false,true],[true,true]]) {
+    Object.assign(s.state.runtime,{recording,saving});
+    await s.run("operate('record_stop')");
+    assert.equal(s.sent.length,0);
+  }
 });
