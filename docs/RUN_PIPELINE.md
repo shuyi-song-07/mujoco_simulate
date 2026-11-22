@@ -2,7 +2,7 @@
 
 新增视觉模块实验入口见 [DINOv3冻结主干实验](DINOV3_EXPERIMENT.md)：显式选择`config/experiments/dinov3_vits16_frozen/act.json`或`diffusion.json`，使用原训练入口；新结果按任务、算法、实验分目录。原默认配置仍是ResNet18，现有任务物理与执行协议沿用。
 
-目录整理后的代码位置见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。原运行命令仍保留兼容；新增的统一训练入口为 `python -m training --task <任务名> --model act|diffusion ...`，参数继续交给原训练流程。
+目录整理后的代码位置见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。采集、训练与 rollout 的原入口保持兼容；数据阶段已取消 `review`，观看改为读取完整独立包。统一训练入口为 `python -m training --task <任务名> --model act|diffusion ...`，参数继续交给原训练流程。
 
 所有命令在新工程根目录执行。下文 `<...>` 是需要替换的实际路径，不是文件夹字面名称。默认不依赖旧工程，也不自动选择“时间最新”的数据。CURRENT 只做导航，训练启动后冻结实际路径和 SHA。
 
@@ -53,31 +53,35 @@ VS Code：**打开 `paperA` 文件夹**，信任本地工程并启用 Python/Pyt
 
 启动器打开 MuJoCo 和 `http://127.0.0.1:8014/dual_arm.html`。摄像头在网页点击启动后授权，双掌绑定后使用现有 100 ms 手势确认策略。保存成功、保存失败和放弃本轮仍按原 Recorder 区分。保存视频需要等待完成；不要强关写视频的进程，否则 MP4 可能未封装完成。
 
-保存视角统一在 `config/recording.json` 的 `cameras` 设置为 `["oblique"]`：先将完整物理快照保存，再在保存本轮时仅渲染模型输入视角。可直接播放 `datasets/<task_id>/<会话>/episode_videos/episode_000000/oblique.mp4`（后续示范编号递增）。State、Action、原始手势、控制日志、全部物理快照和逐帧映射仍完整保留。当前网页展示 top/front/oblique 三路（一主画面+两辅助，可切换主视图），自动模式XY看top、Z看front，也可手动选择oblique；当前页面的斜视（side）统一使用 oblique 命名。oblique 是唯一录制与模型输入视角，top/front 只辅助观察、不录制；oblique 与模型输入相机参数及不透明外观一致（网页为压缩预览）。保存仍需完成一遍渲染和编码，不是瞬间完成。
+保存视角统一在 `config/recording.json` 的 `cameras` 设置为 `["oblique"]`：先将完整物理快照保存，再在保存本轮时仅渲染模型输入视角。可直接播放 `datasets_raw/<task_id>/<会话>/episode_videos/episode_000000/oblique.mp4`（后续示范编号递增）。State、Action、原始手势、控制日志、全部物理快照和逐帧映射仍完整保留。当前网页展示 top/front/oblique 三路（一主画面+两辅助，可切换主视图），自动模式XY看top、Z看front，也可手动选择oblique；当前页面的斜视（side）统一使用 oblique 命名。oblique 是唯一录制与模型输入视角，top/front 只辅助观察、不录制；oblique 与模型输入相机参数及不透明外观一致（网页为压缩预览）。保存仍需完成一遍渲染和编码，不是瞬间完成。
 
 网页三个视图中仅 oblique 保存为模型视频。独立录制选择会写入每次会话的冻结配置、配置指纹和相机清单；新配置不覆盖、删除或改写旧视频。单视角原件不会在后台自动补生成辅助视角视频；目前没有一键补生成入口，后续补图需要使用原记录的快照和冻结场景核验后重放。
 
 参数：`--task` 选择已注册场景；`--seed` 固定初态，省略则每次新启动随机；`--operator-id` 写入身份来源；`--headless` 不弹 MuJoCo；`--no-browser` 不自动打开网页；`--web-port/--backend-port` 改服务端口。服务冲突明确报错，不关闭其他工程服务。
 
 ```powershell
-Get-ChildItem "datasets/$task"
+Get-ChildItem "datasets_raw/$task"
 Get-ChildItem "logs/$task"
 ```
 
-Raw 保存到 `datasets/<task_id>/<会话目录>`；失败保存到同名 `_failures`；研究日志保留失败/放弃和事件。内部 session_id、episode_index、scene_id、seed 以 manifest/metadata 为准。终端 Ctrl+C 会请求闲置后端正常退出；录制未处理时先在网页保存或放弃。
+Raw 保存到 `datasets_raw/<task_id>/<会话目录>`；失败保存到同名 `_failures`；研究日志保留失败/放弃和事件。内部 session_id、episode_index、scene_id、seed 以 manifest/metadata 为准。终端 Ctrl+C 会请求闲置后端正常退出；录制未处理时先在网页保存或放弃。
 
-## 2. Audit、自动裁剪和审核
+## 2. 自动裁剪与本地观看
 
-双击 `dataset/PREVIEW-CURATION.cmd` 可进入裁剪预览菜单，先选择任务，再选择：1 打开 CURRENT 明确指定的结果；2 手动选择已有裁剪版本；3 调用现有 process 生成新版本后打开。选项1、2不会重新裁剪、修改 CURRENT 或保存人工审核。浏览器自动打开后，点击“生成／更新裁剪预览”再播放；默认展示原片，原片里的灰色帧仍然可见。只读预览直接使用已保存的 keep/原始帧映射，不按当前参数重新执行 Safe Stitch，临时预览视频不属于 Training Pack。若场景后来改变，仍可查看历史结果，但正式 prepare/pack 的来源一致性校验不放宽。
+新流程使用 `build` 一次生成完整处理版本，保存到 `datasets/<task_id>/processed_<timestamp>/`；自动裁剪视频直接保存在数据集内。人工审核与 `review` 命令已取消。完整文件说明、迁移与跨机器使用见 [独立数据集说明](PORTABLE_DATASET.md)。
 
-启动器从 `config/environments.json` 读取 `training_python` 和 `review_port`，默认端口8026；菜单发现占用后会尝试后续20个端口，显示实际地址，不关闭或替换旧服务。终端保持打开，Ctrl+C退出。只有遇到原视频ACL拒绝读取时，才需要关闭自己这次的服务、右键CMD选择管理员运行；管理员不会替换旧服务。所有旧原片、裁剪索引和历史结果保持不变。菜单选项3仍严格核验任务来源；旧数据场景与当前配置不同会明确报错，不会自动混用。
+双击 `dataset/PREVIEW-CURATION.cmd` 选择任务和处理版本，或直接调用下面的命令。观看服务使用 `training_python` 和 `viewer_port`，默认8026；菜单遇端口占用会尝试后续端口，保留旧服务。页面显示真实原片/裁剪视频、删留时间轴、逐帧映射及动作/状态差值；原片缺失时裁剪视频和数值仍可查看。终端保持打开，Ctrl+C退出。
 
 ```powershell
+# 自动生成完整数据集；不启动训练
+& $train dataset/manage_dataset.py --task $task build --workers 2
 # 固定任务打开菜单，也可指定预览端口
 .\dataset\PREVIEW-CURATION.cmd -Task tray_to_platform -Port 8026
-# 不经过菜单：读取该任务 CURRENT；--run 可显式指定另一个裁剪目录
+# 不经过菜单：读取 datasets/<task>/CURRENT；--run 指定完整处理版本
 & $train dataset/manage_dataset.py --task $task preview
-& $train dataset/manage_dataset.py --task $task preview --run $curation --port 8027
+$selection = Get-Content "datasets/$task/CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$pack = (Resolve-Path (Join-Path "datasets/$task" $selection.path)).Path
+& $train dataset/manage_dataset.py --task $task preview --run $pack --port 8027
 ```
 
 ```powershell
@@ -86,7 +90,7 @@ Raw 保存到 `datasets/<task_id>/<会话目录>`；失败保存到同名 `_fail
 & $train dataset/manage_dataset.py --task $task list
 $dataRoot = "outputs/dataset/$task"
 $curation = (Get-Content -LiteralPath "$dataRoot/CURATION_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).selected_version
-& $train dataset/manage_dataset.py --task $task review --run $curation
+# 上述 process 只到 Curation；继续第3节 prepare/pack 后再打开观看页。
 ```
 
 `process` 只读取该任务已保存成功的真人原件：完整性/视频解码 → 原始事实证据 → 既有自动裁剪与 Safe Stitch。输出分别在 `audits/` 和 `curation/`；源文件指纹不变时复用完整审计。`--fresh` 强制重查原件，`--config` 指向另一份合法裁剪参数文件，每次都产生独立结果。没有可处理数据会报错，不退回旧工程。
@@ -97,9 +101,8 @@ $curation = (Get-Content -LiteralPath "$dataRoot/CURATION_CURRENT.json" -Raw -En
 & $train dataset/manage_dataset.py --task $task process --recorded-collection --workers 2
 $versions = (Get-Content -LiteralPath "$dataRoot/CURATION_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).recent_versions
 $versions # 每个路径是一组冻结采集配置的裁剪结果；不要只查看最后一组
-& $train dataset/manage_dataset.py --task $task preview --run $versions[0] --port 8026
-# 前一个命令持续运行服务；如需同时查看另一组，在另一个已设置 $train/$task 的终端运行：
-# & $train dataset/manage_dataset.py --task $task preview --run '<另一组完整路径>' --port 8027
+# 按第3节联合 prepare/pack 后，用 preview --run $pack 观看完整版本。
+# 也可以直接 build --recorded-collection 完成这些步骤。
 ```
 
 这个入口不依赖采集者姓名、日期或固定示范编号。它保留每组冻结来源；后续联合导出显式使用 `prepare --recorded-collection`，核对真实metadata后形成同一学习任务的Prepared，原来源绑定仍逐条保留。未提供兼容参数的旧单源流程仍严格检查。
@@ -114,15 +117,15 @@ $versions # 每个路径是一组冻结采集配置的裁剪结果；不要只�
 
 2026-11-16 收尾规则更新：`push_t`、`h_frame_push_align`、`push_r` 通过各自任务监测证据确认首次可信 DONE 后，按**原始仿真时间**再保留0.5秒，随后帧仅从处理结果排除。参数是 `config/curation.json → waits.post_push_success_seconds`，不是重新定义任务的姿态误差或成功门槛。完成后的轻微偏移、继续动作不会重置收尾起点，报告仍保留后续异常统计。原录制不足0.5秒时只保留实际存在的帧，不补重复帧；当前单臂采集在DONE时停止录制，因此旧单臂原件可能没有完整的0.5秒收尾，本轮不改采集结束时机。抓取任务仍等待实际释放完成，并使用既有 `post_release_frames`，不会因 DONE 就截掉松爪过程。
 
-Audit 与 Curation/reclip 现在共用任务证据入口，避免审计已识别推动完成、裁剪却退回通用抓取规则。此规则只影响新生成的裁剪结果；不改旧原片、原始索引、既有Pack或模型。新增的兼容门槛不代表任意旧版场景／控制器都兼容。正式训练前仍需审核动作质量。
+Audit 与 Curation/reclip 现在共用任务证据入口，避免审计已识别推动完成、裁剪却退回通用抓取规则。此规则只影响新生成的裁剪结果；不改旧原片、原始索引、既有Pack或模型。新增的兼容门槛不代表任意旧版场景／控制器都兼容。自动检查通过不保证示范质量或模型成功率；本地观看可帮助诊断，但不再有人工审核审批环节。
 
-本轮复核 `20261116_145616_966529` 的H-push原件：1195帧保留900帧；首次完成41.216秒，截止41.716秒，保留到原始第1188帧，排除其后6帧。其余删帧来自既有静止／回中规则。该记录成功通过Audit、Curation和auto Prepared，但不等于人工质量审核通过。检查产物在 `.local/checks/curation_threshold_push_fix/`，正式数据和正式CURRENT未改。
+历史复核（2026-11-16）：`20261116_145616_966529` 的H-push原件：1195帧保留900帧；首次完成41.216秒，截止41.716秒，保留到原始第1188帧，排除其后6帧。其余删帧来自既有静止／回中规则。该记录成功通过Audit、Curation和auto Prepared，但不等于人工质量审核通过。检查产物在 `.local/checks/curation_threshold_push_fix/`，正式数据和正式CURRENT未改。
 
 工程验证：完整主回归697项（3项条件性跳过）及采集99项通过，补充边界后49项裁剪/兼容专项、4项单臂前后端契约和13项网页测试通过。两条新的单臂脚本记录共182帧，真实经过录像、Audit、Curation、Prepared、Pack核验；ACT Baseline/Gesture各执行3次小模型参数更新和1秒无窗口回放，均为30次观察/60个控制步，31帧视频完整解码且无基础设施错误。两组均超时、保护干预率100%，只验证通路，不声称策略成功。测试数据及小模型均为独立scripted_test工程产物，不用于正式训练；Mac摄像头实测仍需更新后验证。汇总见该检查目录的 `validation.json`。
 
-完整会话应保留程序生成的原目录名。重复episode key或同名目录指向不同真实会话会报错，不覆盖、不自动改名。相同输入使用稳定选择目录，复用前检查别名目标，允许既有Audit正常命中；不重定向旧目录。若仅 `config/collection.json` 的排版/换行令文件指纹不同，须用完整冻结配置和实际metadata证明语义一致，不能凭空diff标记放行；场景、模型相机或字段变化仍拒绝。
+完整会话应保留程序生成的原目录名。重复episode key或同名目录指向不同真实会话会报错，不覆盖、不自动改名。相同输入使用稳定选择目录，复用前检查别名目标，允许既有Audit正常命中；不会自动重定向旧目录，显式原件迁移留下的路径映射除外。若仅 `config/collection.json` 的排版/换行令文件指纹不同，须用完整冻结配置和实际metadata证明语义一致，不能凭空diff标记放行；场景、模型相机或字段变化仍拒绝。
 
-审核网页默认 8026。新单视角记录显示 oblique，并可生成对应裁剪预览；历史含 oblique 的三/四视角记录显示 top/front/oblique；只有旧 top/front/side 原件仍显示旧三视角。单视角存在遮挡时，不要仅凭看不清就认定抓取正确，应结合物理/接触证据。正式模型始终只有 oblique；采集网页的其他视角仅辅助实时观察，不作为新录制视频或训练输入。原片、逐帧 a/s/手势、删留原因、保护区间、裁剪预览和人工覆盖保留。灰色帧在原片中仍然可见；只有“生成/更新裁剪预览”播放删留后的顺序。预览不自动批准数据，人工排除保护段仍需理由。
+本地观看页默认 8026，只打开构建完成的独立数据包。页面并排显示同一 oblique 的原始视频和已保存的裁剪视频；蓝色是保留帧，灰色斜纹是删除帧。可切换原始/裁剪顺序逐帧定位，并查看真实动作 a、状态 s 及差值。缺少原片时仍可播放裁剪视频和查看数值。人工等级、审核意见、覆盖区间及临时生成预览按钮均已取消；完整证据留在数据包内，不堆在观看页面上。
 
 调参数后不必重新复制视频，可从明确的 Audit 重建：
 
@@ -131,19 +134,20 @@ $audit = '<实际 outputs/dataset/任务/audits/evidence_... 目录>'
 & $train dataset/manage_dataset.py --task $task reclip --audit $audit --config config/curation.json
 ```
 
-同意图静止核心保留开头1帧、末尾2帧，共3帧；换意图核心保留开头5帧、末尾5帧，共10帧，不足预算原样保留。真实执行及物理运动保护可能使总保留量更大。当前三帧滑窗以C分别比较A/B，均不超阈值才确认低变化候选；`minimum_middle_s`、`minimum_recenter_s`、`minimum_transition_s` 均为0，不再额外等0.2秒或2秒。`physical_motion.position_m` 为0.0005米即0.5毫米，速度、关节、开合和接触仍独立核验。若仅拼接两端速度超限，先补回有限边缘帧重新核验，通过才保留中间压缩，否则恢复原帧。当前执行证据修正不改变这些阈值及静止保留预算。旧结果不自动更新，需重新生成；新结果待质量审核。详细参数说明在 `config/curation.json`。
+同意图静止核心保留开头1帧、末尾2帧，共3帧；换意图核心保留开头5帧、末尾5帧，共10帧，不足预算原样保留。真实执行及物理运动保护可能使总保留量更大。当前三帧滑窗以C分别比较A/B，均不超阈值才确认低变化候选；`minimum_middle_s`、`minimum_recenter_s`、`minimum_transition_s` 均为0，不再额外等0.2秒或2秒。`physical_motion.position_m` 为0.0005米即0.5毫米，速度、关节、开合和接触仍独立核验。若仅拼接两端速度超限，先补回有限边缘帧重新核验，通过才保留中间压缩，否则恢复原帧。当前执行证据修正不改变这些阈值及静止保留预算。旧结果不自动更新；新结果需完成自动结构、因果对齐和 Safe Stitch 核验后生成新数据版本。详细参数说明在 `config/curation.json`。
 
 执行证据拼接：新候选使用 `stitching.event_policy=verified_execution_v1`。状态上报、正常回中/追踪恢复、基准重建只有经连续控制 tick 证明目标、夹爪执行和接触未变，且整个静止缺口通过物理检查后才允许拼接；每个缺口保留逐事件检查依据。真实运动与开合过程仍保留，缺来源、重置、手动排除或无法解释的跳变仍截断。ACT/DP共用认证序列，训练读取器不另做放宽。旧配置缺少该字段时按旧规则核验，旧 Pack 不自动改变；更新算法不等于更新已有训练输入，正式采用时仍需新 process → prepare → pack → verify-pack 并显式选择新 Pack。原始时间和每帧“下一合法控制 tick”动作标签保持不变。
 
 ## 3. Prepared 与 Training Pack
 
 ```powershell
-# auto：使用自动建议，不冒充已人工审核
+# auto：使用自动裁剪；历史 reviews.json 不参与新导出
 & $train dataset/manage_dataset.py --task $task prepare --run $curation --review-mode auto
-# 如已逐条人工审核并按规则批准，可改用 --review-mode reviewed；两者分别导出新版本。
+# review-mode 只接受 auto。
 $prepared = (Get-Content -LiteralPath "$dataRoot/PREPARED_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
 & $train dataset/manage_dataset.py --task $task pack --prepared $prepared
-$pack = (Get-Content -LiteralPath "$dataRoot/TRAINING_PACK_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+$selection = Get-Content "datasets/$task/CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$pack = (Resolve-Path (Join-Path "datasets/$task" $selection.path)).Path
 & $train dataset/manage_dataset.py --task $task verify-pack --pack $pack
 ```
 
@@ -153,21 +157,21 @@ $pack = (Get-Content -LiteralPath "$dataRoot/TRAINING_PACK_CURRENT.json" -Raw -E
 $task = 'tray_to_platform'
 $dataRoot = "outputs/dataset/$task"
 $curations = (Get-Content "$dataRoot/CURATION_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).recent_versions
-$choice = Get-Content "$dataRoot/SELECTION_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 # 新正式协议不提供历史49/15 split，Pack默认使用全部合格示范
 & $train dataset/manage_dataset.py --task $task prepare --run $curations --recorded-collection --review-mode auto --workers 2
 $prepared = (Get-Content "$dataRoot/PREPARED_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
 & $train dataset/manage_dataset.py --task $task pack --prepared $prepared
-$pack = (Get-Content "$dataRoot/TRAINING_PACK_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+$selection = Get-Content "datasets/$task/CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$pack = (Resolve-Path (Join-Path "datasets/$task" $selection.path)).Path
 ```
 
-`--run`可接一个或多个明确路径，不能把同一批数据的两个重复裁剪版本同时合并。prepare的`--workers 1..4`只控制独立来源导出的并行数，默认2；`--output`可指定一个不存在的新联合Prepared目录。每组原Prepared在`prepared_sources/`，给Pack使用的联合导出在`prepared/`；RGB只在`training_packs/`生成缓存，不复制原视频。联合来源声明在构建时核实，同伴姓名/会话数量不写死。未指定split时，新Pack默认全部合格Episode用于训练；显式历史split只用于历史复现，新正式训练会拒绝它。
+`--run`可接一个或多个明确路径，不能把同一批数据的两个重复裁剪版本同时合并。prepare的`--workers 1..4`只控制独立来源导出的并行数，默认2；`--output`可指定一个不存在的新联合Prepared目录。每组原Prepared在`prepared_sources/`，给Pack使用的联合导出在`prepared/`；保留帧RGB缓存和裁剪MP4都生成在`datasets/<task_id>/processed_<timestamp>/`，完整原视频不复制进处理包。联合来源声明在构建时核实，同伴姓名/会话数量不写死。未指定split时，新Pack默认全部合格Episode用于训练；显式历史split只用于历史复现，新正式训练会拒绝它。
 
-Prepared 保存保留索引、原时间和标签；Pack 解码/cache oblique 并固化数组、虚拟序列、Mask、来源和 split。它不会再次删帧。正式输入来自 **Pack 目录**，不能直接给模型 Raw 或 Prepared。
+Prepared 保存保留索引、原时间和标签；Pack 解码/cache oblique，并固化数组、虚拟序列、Mask、冻结来源、采集种子、split和裁剪MP4。它不会再次删帧。正式输入来自 **Pack 目录**，不能直接给模型 Raw 或 Prepared。
 
 默认全量训练，不要求至少两个会话；会话来源仍保留。归一化由全部训练成员计算，val为空。
 
-2026-11-03 本轮选样：明确排除 `20261103_182433_791007` 的 episode 2、3、4、8、11、12、13、15。理由保存在既有 Curation 的正式 `reviews.json`（`rejected`，不伪称完整观看），并加入 `config/curation.json → quality.excluded_episodes`，防止后续重裁剪时重新成为候选。原始文件和自动裁剪证据保留。仅修改当前配置不会追改旧 Curation，所以两处排除都已写入。
+历史选样（2026-11-03；以下路径、49/15划分及审核标记均为当时记录，不是新流程要求）：明确排除 `20261103_182433_791007` 的 episode 2、3、4、8、11、12、13、15。理由保存在既有 Curation 的正式 `reviews.json`（`rejected`，不伪称完整观看），并加入 `config/curation.json → quality.excluded_episodes`，防止后续重裁剪时重新成为候选。原始文件和自动裁剪证据保留。仅修改当前配置不会追改旧 Curation，所以两处排除都已写入。
 
 保留64条、60,035帧，按原有整会话规则固定49条训练/15条验证（验证会话 `20261103_144145_400130`）。`SELECTION_CURRENT.json` 导航到带逐条来源、排除理由、两组原始绑定及配置快照的选样清单和同一份 `split.json`：
 
@@ -181,12 +185,12 @@ Get-Content $chosen.split -Raw -Encoding UTF8
 
 这份清单不是Training Pack，不可传给 `--pack`。两组原绑定由联合Prepared/Pack完整保留；模型实际只接收 `TRAINING_PACK_CURRENT.json.path` 指向的一个正式Pack。ACT和DP在该Pack同一训练部分各拟合自己的归一化，不分别对两组拟合后拼接。各个有效单源Pack的命令继续适用。
 
-本轮实际生成的联合Prepared为 `outputs/dataset/tray_to_platform/prepared/prepared_20261103_211127_436073`；联合Pack为 `outputs/dataset/tray_to_platform/training_packs/auto_20261103_213247_870817`。64条、60,035帧全部构建完成，`complete=true`、`data_ready=true`，CURRENT已指向该Pack。`review_mode=auto`、`human_reviewed=false`，所以`training_ready=false`仍提示未全量人工质量批准，不表示缓存构建失败；现有ACT的`allow_exploratory=true`与DP入口允许用它进行本轮数据可用性Baseline实验。结构检查通过不保证示范质量或任务成功率。
+该历史实验实际生成的联合Prepared为 `outputs/dataset/tray_to_platform/prepared/prepared_20261103_211127_436073`；联合Pack为 `outputs/dataset/tray_to_platform/training_packs/auto_20261103_213247_870817`。64条、60,035帧全部构建完成，`complete=true`、`data_ready=true`，当时的CURRENT指向该Pack。`review_mode=auto`、`human_reviewed=false`，所以`training_ready=false`仍提示未全量人工质量批准，不表示缓存构建失败；当时ACT的`allow_exploratory=true`与DP入口允许用它进行该轮数据可用性Baseline实验。新独立包不再以人工审核标记决定训练就绪，具体含义见[独立数据集说明](PORTABLE_DATASET.md)。结构检查通过不保证示范质量或任务成功率。
 
-构建中断时，使用该次明确的 Prepared/output：
+以上旧包和旧标记只描述历史实验。当前版本构建中断时，使用该次明确的 Prepared/output：
 
 ```powershell
-$partialPack = '<该次 training_packs/... 的实际目录>'
+$partialPack = '<该次 datasets/<task>/processed_... 的实际目录>'
 & $train dataset/manage_dataset.py --task $task pack --prepared $prepared --output $partialPack --resume
 ```
 
@@ -196,17 +200,18 @@ $partialPack = '<该次 training_packs/... 的实际目录>'
 
 本协议为 `all_train_fixed_last_v1`。全部**合格且已选定**的示范用于训练，不恢复已排除的低质量数据。双臂当前选样64条；单臂独立工程50条。没有独立验证集，不按离线Loss或闭环成功率选权重。ACT固定60,000步，DP固定100,000步；对应Gesture使用相同预算。正式测试只用完成预算后的 `checkpoints/last.pt`，DP读取其中EMA。
 
-第3节新建Pack默认全量训练。已有Pack需先生成独立全量训练版本：
+第3节新建Pack默认全量训练。需要改变已有Pack的划分时，生成新的全量训练版本：
 
 ```powershell
 $oldPack = $pack
-$newPack = "outputs/dataset/$task/training_packs/all_train_v1"
+$newPack = "datasets/$task/processed_all_train_v1"
 & $train dataset/manage_dataset.py --task $task all-train --pack $oldPack --output $newPack --select
-$pack = (Get-Content "$dataRoot/TRAINING_PACK_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+$selection = Get-Content "datasets/$task/CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$pack = (Resolve-Path (Join-Path "datasets/$task" $selection.path)).Path
 & $train dataset/manage_dataset.py --task $task verify-pack --pack $pack
 ```
 
-新目录必须不存在。只重写新Pack的成员划分和来源说明，复用同一磁盘上的只读缓存，不重新裁剪、解码或移动动作标签。原Pack及其划分不变。`--select`明确更新CURRENT；不传则只生成新版本。跨文件系统无法硬链接时会报错，可指定同一文件系统或由Prepared重新建包。缓存应保持只读。
+新目录必须不存在。只重写新Pack的成员划分和来源说明，复用同一磁盘上的只读缓存，不重新裁剪、解码或移动动作标签。原Pack及其划分不变。`--select`明确更新导航：输出在`datasets/<task>/`内时，同时更新该目录的相对`CURRENT.json`与旧的`outputs/dataset/<task>/TRAINING_PACK_CURRENT.json`；输出在其他目录时只更新旧导航，观看需传`preview --run`。不传`--select`则只生成新版本。旧包缺少独立来源时，仅改划分无法补齐，仍须从原件重新`build`。跨文件系统无法硬链接时会报错，可指定同一文件系统或由Prepared重新建包。缓存应保持只读。
 
 ```powershell
 # ACT Baseline：60k，单oblique 640×480，S16/A14，K30，batch16
@@ -319,7 +324,7 @@ ACT每次预测K30，每个30Hz观察帧重新预测，对当前时刻的历史�
 
 本轮使用同一份64条真人示范的Pack，保持49/15整会话划分，从已完成40k的官方结构继续至60k；没有修改ACT数学、裁剪、IK或成功判据。最大预算与最终部署步数分别记录。独立20个初态验证比较40/45/50/55/60k与两种执行方式，选中 **50k + chunk30**（17/20）；60k虽为离线best，并未作为最终部署模型。完整选型表、原始曲线、最终50例和视频集中在 `outputs/campaigns/tray_to_platform/act_baseline_finalization_20261106_174942/REPORT.html`，机器可读入口为 `outputs/ACT_BASELINE_CURRENT.json`。
 
-冻结后的新测试初态7217000～7217049：**38/50成功（76%）**，7次超时、5次接触丢失，无基础设施错误；47/50真实双抓并抬升，50个视频完整解码。单次上限60秒；推理和渲染均为RTX5090。95% Wilson区间为62.6%～85.7%，仅针对这份权重的初态抽样。成功率包含既有物理保护执行器作用，不是无约束原始预测；没有据此宣称数据优于其他采集方式。只完成一个训练seed，数据仍为auto审核候选。
+冻结后的新测试初态7217000～7217049：**38/50成功（76%）**，7次超时、5次接触丢失，无基础设施错误；47/50真实双抓并抬升，50个视频完整解码。单次上限60秒；推理和渲染均为RTX5090。95% Wilson区间为62.6%～85.7%，仅针对这份权重的初态抽样。成功率包含既有物理保护执行器作用，不是无约束原始预测；没有据此宣称数据优于其他采集方式。只完成一个训练seed；该历史包当时标记为auto审核候选，标记保持原状。
 
 下面命令复用本轮已选模型，不会训练，也不会误加载35k `best.pt`。先逐行设置变量，`--run`是训练目录，`--checkpoint`是该目录已登记的候选名称；`--config`固定chunk30、60秒与任务判据，`--device cuda`明确GPU推理：
 
@@ -462,13 +467,14 @@ Baseline与Gesture未来公平比较必须同步Pack、split、主干、预算�
 
 `test_act_official.py`是可选的独立上游源码数值对照，日常回归不再隐式依赖本机复现目录。已有固定版本ACT源码时，可设`$env:PAPERA_ACT_UPSTREAM='<ACT源码目录>'`再运行`& $train tests/run_regressions.py --with-upstream`；本机未设置时沿用已有缓存，缺少源码会明确跳过该组。入口不会自动下载源码、数据集或权重。工程内`training/*/official`及其许可证是正式依赖，仍必须随源码保留。
 
-准备分享时先修改`config/environments.json`中的两个Python解释器和Node路径，再运行`& $train scripts/configure_vscode.py`。四个训练F5入口仍保留；训练Pack路径由运行者显式输入。`.local/`、`.cache/`、`datasets/`、`outputs/`、`logs/`均已被Git忽略。独立复现下载缓存继续留在`.local/`，不会随源码上传，也无需重新下载。单臂队友应对齐模型核心、归一化原则、频率、训练预算和选模协议，另行声明自己的State/Action Schema；当前双臂Pack或权重不能直接当作单臂输入。
+准备分享时先修改`config/environments.json`中的两个Python解释器和Node路径，再运行`& $train scripts/configure_vscode.py`。四个训练F5入口仍保留；训练Pack路径由运行者显式输入。`.local/`、`.cache/`、`datasets_raw/`、`datasets/`、`outputs/`、`logs/`均已被Git忽略。独立复现下载缓存继续留在`.local/`，不会随源码上传，也无需重新下载。单臂队友应对齐模型核心、归一化原则、频率、训练预算和选模协议，另行声明自己的State/Action Schema；当前双臂Pack或权重不能直接当作单臂输入。
 
 对正式真人Pack可先做不写文件的接口检查，再按需要做至多每算法3次独立工程更新。工具读取两份实际JSON配置，当前ACT H1、DP H2，默认使用各自batch16；不是重新裁剪或正式长训练：
 
 ```powershell
 $task = 'tray_to_platform'
-$pack = (Get-Content "outputs/dataset/$task/TRAINING_PACK_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+$selection = Get-Content "datasets/$task/CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$pack = (Resolve-Path (Join-Path "datasets/$task" $selection.path)).Path
 & $train -m tests.check_training_pack --task $task --pack $pack
 # 可选；输出目录需换成未使用的新名称
 & $train -m tests.check_training_pack --task $task --pack $pack --updates 2 --device cuda --output '.local/checks/pack-check-01'
@@ -542,9 +548,9 @@ $task = 'tray_to_platform'
 
 真实接触脚本通过正式场景工厂和Rollout的 `PolicyExecutor` 执行末端目标，初始化之后不写物体位姿、不添加焊接或外力。证据在 `.local/checks/tray_to_platform/`，每次新目录包含阶段状态、接触/支撑力与失败原因；`--media` 另存四视角阶段PNG和 `transport_oblique.mp4`。最终验收演示为 `final_acceptance/`（seed 0，484帧已完整解码）。它是脚本控制验收视频，不是ACT推理视频。`pipeline_smoke.py`另用正式Recorder保存标为 `scripted_test / failure` 的短记录，用于验证字段和Dataset接口，不能拿来训练正式模型。`--browser-check` 用独立无界面Chrome检查网页确实显示已连接，不请求摄像头。
 
-正式采集保存于 `datasets/tray_to_platform/`，日志在 `logs/tray_to_platform/`；处理、Prepared、Pack使用第2～3节，把 `$task`设为本任务即可。模型输入仍为单oblique、S16，输出A14，Safe Stitch与训练算法没有改动。任务、几何、相机、seed、控制协议和源码SHA随绑定保存。Rollout使用同一Registry工厂与专属成功监视器；其他任务的checkpoint不可拿来作为本任务正式评估模型。
+新正式采集保存于 `datasets_raw/tray_to_platform/`，日志在 `logs/tray_to_platform/`；处理、Prepared、Pack使用第2～3节，把 `$task`设为本任务即可。模型输入仍为单oblique、S16，输出A14，Safe Stitch与训练算法没有改动。任务、几何、相机、seed、控制协议和源码SHA随绑定保存。Rollout使用同一Registry工厂与专属成功监视器；其他任务的checkpoint不可拿来作为本任务正式评估模型。
 
-注意：现有Dataset的“释放完成后裁尾”使用接近全开证据；任务已半开DONE但录像未到全开时，Dataset可能保守保留尾帧供审核。本轮不更改裁剪规则，也不会把这种保留误称为自动完成裁尾。
+注意：现有Dataset的“释放完成后裁尾”使用接近全开证据；任务已半开DONE但录像未到全开时，Dataset可能保守保留尾帧和对应证据，可在观看页面检查。本轮不更改裁剪规则，也不会把这种保留误称为自动完成裁尾。
 
 工程验证：20个seed正式预检均无标记，5个初态（0、1、2、3、17）真实搬运到DONE；312项主回归（1项GPU选测跳过）、17项采集环境回归通过，最终相机调整另通过13项专属检查。两条新工程记录完成422→256帧裁剪和2处Safe Stitch，Prepared/Pack核验通过，正式读取器仍接收单oblique、S16和K30×A14。负例单测用受控状态隔离14种终态错误及抓持/抬升历史；真人摄像头操作、更多初态压力测试和训练后的自主成功率仍待验证。脚本末段请求全开，半开判据边界来自单元测试。先体验并确认操作顺畅，再正式采集。
 
@@ -585,7 +591,7 @@ $task = 'push_r'
 & $collect -m collection start --task $task --seed 10 --operator-id operator01
 ```
 
-先双掌绑定，张掌打开夹爪并下降，随后用 ILoveYou 在 XY 平面推动深灰色 R 到绿色轮廓。双臂可分别接近后侧直边、上横梁和斜腿外侧，通过不同接触位置纠正方向。当前任务要求位置和朝向同时对齐并稳定0.5秒，达到 DONE 后按既有流程保存。正式原件写入 `datasets/push_r/`，Dataset、Training 和 Rollout 的通用命令均使用同一个 `$task`。
+先双掌绑定，张掌打开夹爪并下降，随后用 ILoveYou 在 XY 平面推动深灰色 R 到绿色轮廓。双臂可分别接近后侧直边、上横梁和斜腿外侧，通过不同接触位置纠正方向。当前任务要求位置和朝向同时对齐并稳定0.5秒，达到 DONE 后按既有流程保存。新正式原件写入 `datasets_raw/push_r/`，Dataset、Training 和 Rollout 的通用命令均使用同一个 `$task`。
 
 工程物理演示可用以下命令复核。输出目录必须是尚未存在的新目录。
 
@@ -600,12 +606,12 @@ $task = 'push_r'
 
 | 程序/阶段 | 输入 | 输出 | 环境 |
 |---|---|---|---|
-| `-m collection list/start` | Task Manifest、seed、摄像头 | datasets/task、logs/task | collect + Node |
-| `manage_dataset process` | datasets/task 的成功真人会话 | audits、curation、CURRENT | train |
-| `manage_dataset review` | 指定 Curation | reviews.json、临时裁剪预览 | train + 浏览器 |
-| `manage_dataset preview/preview-menu` | CURRENT或指定冻结Curation | 只读自动裁剪预览、临时视频；不改CURRENT | train + 浏览器 |
-| `manage_dataset prepare` | Curation + auto/reviewed | prepared、PREPARED_CURRENT | train |
-| `manage_dataset pack/verify-pack` | Prepared + 固定 split | training_packs、TRAINING_PACK_CURRENT | train |
+| `-m collection list/start` | Task Manifest、seed、摄像头 | datasets_raw/task、logs/task | collect + Node |
+| `manage_dataset process` | datasets_raw/task 的成功真人会话 | outputs/dataset/task 下的 audits、curation、CURRENT | train |
+| `manage_dataset build` | 完整原件、任务与裁剪配置 | datasets/task/processed_时间戳 完整数据包及 CURRENT | train |
+| `manage_dataset preview/preview-menu` | datasets/task/CURRENT 或指定完整独立包 | 本地只读视频、帧映射和数值；不生成临时裁剪视频 | train + 浏览器 |
+| `manage_dataset prepare` | Curation；只接受 auto | outputs/dataset/task/prepared、PREPARED_CURRENT | train |
+| `manage_dataset pack/verify-pack` | Prepared；默认全量训练 split | datasets/task/processed_时间戳、CURRENT；verify-pack 只核验 | train |
 | `-m training.papera` | task、variant、明确 Pack | outputs/training/task/variant/run | train/CUDA |
 | `-m training.diffusion` | task、明确 Pack；可选check-only | outputs/training/task/diffusion/run（检查不建run） | train/CUDA |
 | `--resume / --continue-from` | 指定 last.pt 和冻结来源 | 原 run / 新续训 run | train/CUDA |
@@ -629,8 +635,8 @@ $task = 'push_r'
 | `scripts/launch.ps1` | CMD内部调用；日常无需单独双击 | 读取 `config/environments.json`，设置解释器/PATH/UTF-8、移除旧PYTHONPATH，再运行采集菜单 | 不安装环境，不自动关闭其他服务 |
 | `python -m collection list` | 使用 `$collect` 运行 | 只列出注册任务及ready/development状态 | 不打开网页或仿真 |
 | `python -m collection start --task ...` | 使用 `$collect`；可指定种子、操作者和端口 | 跳过交互菜单，启动指定任务的同一套采集服务 | 与CMD相同；`--no-browser`不打开浏览器，`--headless`不显示MuJoCo窗口 |
-| `dataset/manage_dataset.py` | 使用 `$train`，指定 `--task` 和子命令；`preview-menu`可交互选择任务 | `process/reclip`处理，`review`可写审核，`preview`只读裁剪预览，`prepare/pack/verify-pack`导出和核验 | `outputs/dataset/<task_id>/`；审核默认8026，不控制机器人 |
-| `dataset/PREVIEW-CURATION.cmd` | 双击，选任务与菜单1/2/3；可传 `-Task tray_to_platform -Port 8026` | 调用 `start-preview.ps1` 配置训练环境，再调用同一 `manage_dataset.py preview-menu`；选1/2仅预览，选3才处理数据；不训练 | 浏览器自动打开，只读预览；终端显示版本与实际端口，Ctrl+C退出 |
+| `dataset/manage_dataset.py` | 使用 `$train`，指定 `--task` 和子命令；`preview-menu`可交互选择任务 | `build`自动完成处理；`process/reclip/prepare/pack`可分步执行，`verify-pack`核验，`preview`观看完整独立包 | 正式包在`datasets/<task_id>/`，中间报告在`outputs/dataset/<task_id>/`；观看默认8026 |
+| `dataset/PREVIEW-CURATION.cmd` | 双击，选任务与已有处理版本；可传 `-Task tray_to_platform -Port 8026` | 调用 `start-preview.ps1` 配置训练环境，再调用同一 `manage_dataset.py preview-menu`；菜单只打开已完成版本，不重新处理或训练 | 浏览器自动打开，只读预览；终端显示版本与实际端口，Ctrl+C退出 |
 | `python -m training.papera` | 使用 `$train`；显式指定task、variant、Pack，或指定resume checkpoint | 启动训练；Baseline/Gesture共用入口，当前最大60,000步；不会自动打开采集网页 | `outputs/training/<task>/<variant>/<run_id>/`；按第5节恢复 |
 | `python -m training.diffusion` | 使用 `$train`；指定task和Pack，或DP last.pt | Baseline/Gesture默认100,000步fresh cosine；`--check-only`只读检查，`--stop-after N`保存并暂停本次更新 | `outputs/training/<task>/diffusion/<run_id>/`；按第5.1节恢复 |
 | `python -m rollout` | 使用 `$train`；显式指定task、mode、run/Pack | `check`只检查，`prepare`只固定初态清单，`preview`执行一次，`batch`批量执行，`summarize`汇总 | `outputs/rollout/<task>/<variant>/`；默认headless，视频须等完成后播放 |
@@ -710,7 +716,7 @@ $train = $envs.training_python
 4. 暂停/重定位、未知手势、手出框时保持目标；恢复后先重新建立手腕基准，再继续移动，不能把回中位移当作机器人指令。同一会话正常保存、放弃、重置后保留已绑定控制手，重新收到连续可信帧时自动恢复并建立零位移基准，无需逐轮点击恢复或重新绑定；摄像头/后端重启后仍需重新绑定。只有主动按暂停、空格或Esc会保持手动暂停，须点击恢复。
 5. 完成后手动“保存成功”。失败可保存失败或放弃。完成不会自动保存，练习不生成成功示范。三路操作预览为oblique/top/front，原始视频及模型输入只保存oblique。
 
-正式原件在 `datasets/push_t/`，服务日志在 `logs/push_t/`；工程脚本样本仅在 `.local/checks/single_arm_push_t/`，标记 `scripted_test`，不能用于论文成功率。后续按本文第2～4节使用 `$task='push_t'` 执行原有审计、裁剪、审核、Prepared、Pack和ACT入口。原始手势测量、关键点、实际接受动作、连续控制、物理快照均保留，不能只复制视频来做裁剪。
+新正式原件在 `datasets_raw/push_t/`，服务日志在 `logs/push_t/`；工程脚本样本仅在 `.local/checks/single_arm_push_t/`，标记 `scripted_test`，不能用于论文成功率。后续按本文第2～4节使用 `$task='push_t'` 执行审计、自动裁剪、Prepared、Pack和ACT入口。原始手势测量、关键点、实际接受动作、连续控制、物理快照均保留，不能只复制视频来做裁剪。
 
 单臂的S9/A7与单手标签由 `tasks/data_schema.py` 明确声明。沿用原裁剪阈值与Safe Stitch数学，只将读取的臂数、维度和真实Push接触含义适配到新任务；不伪造右臂、右手或开爪事件。ACT与DP均支持该契约，官方网络数学未改；双臂Checkpoint不能直接用于单臂。新训练即使显式传入共享配置，也按任务选择S9/A7；恢复训练保持冻结配置。工程短训只证明接口，不代表正式Push成功率。
 
@@ -774,7 +780,7 @@ $protocol = "outputs/rollout/$task/protocols/$algorithm/default/protocol.json"
 
 ## 单臂方块抓放
 
-任务 ID 为 `pick_place_variation`。双击根目录的 `START-PAPERA.cmd`，选择该任务，或在工程根目录运行下面的命令。张掌绑定一只手后，先换成握拳或 ILoveYou 解除绑定保护。ILoveYou 控制平面位移并保持爪宽，张掌、握拳控制高度并分别逐渐开爪、合爪。点击开始录制，将红块放上圆盘，达到 DONE 后等待保存按钮亮起再点「保存成功」。收尾时长由 `config/recording.json` 的 `post_success_seconds` 决定，当前为 0.7 秒，期间继续执行此前已接受的开爪目标。成功取决于真实圆盘支撑、高度与速度连续稳定 0.5 秒；另记实际松爪指标。原始成功示范进入 `datasets/pick_place_variation/`。
+任务 ID 为 `pick_place_variation`。双击根目录的 `START-PAPERA.cmd`，选择该任务，或在工程根目录运行下面的命令。张掌绑定一只手后，先换成握拳或 ILoveYou 解除绑定保护。ILoveYou 控制平面位移并保持爪宽，张掌、握拳控制高度并分别逐渐开爪、合爪。点击开始录制，将红块放上圆盘，达到 DONE 后等待保存按钮亮起再点「保存成功」。收尾时长由 `config/recording.json` 的 `post_success_seconds` 决定，当前为 0.7 秒，期间继续执行此前已接受的开爪目标。成功取决于真实圆盘支撑、高度与速度连续稳定 0.5 秒；另记实际松爪指标。新原始成功示范进入 `datasets_raw/pick_place_variation/`。
 
 ```powershell
 $task = 'pick_place_variation'
@@ -792,7 +798,8 @@ $c = (Get-Content "$b/CURATION_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-J
 & $train dataset/manage_dataset.py --task $task prepare --run $c --review-mode auto
 $prepared = (Get-Content "$b/PREPARED_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
 & $train dataset/manage_dataset.py --task $task pack --prepared $prepared
-$pack = (Get-Content "$b/TRAINING_PACK_CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json).path
+$selection = Get-Content "datasets/$task/CURRENT.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$pack = (Resolve-Path (Join-Path "datasets/$task" $selection.path)).Path
 & $train dataset/manage_dataset.py --task $task verify-pack --pack $pack
 & $train -m training.papera --task $task --pack $pack --variant baseline
 & $train -m training.diffusion --task $task --pack $pack --variant baseline

@@ -111,11 +111,13 @@ export class SingleInteractionState {
   }
 }
 
-export function continuousPacket(next,telemetry) {
+export function continuousPacket(next,telemetry,taskId='push_t') {
   if(!next.canSendControl)return null;
-  return {command:'continuous_input',control_protocol:'gesture-rate-gripper-v3',mode:next.mode==='XY_HOLD'?'XY':'Z',
-    interaction_modes:[next.mode],delta_task_m:{left:[...next.delta]},widths_m:[0],release_intent:[next.mode==='Z_OPEN'],
+  const packet={command:'continuous_input',control_protocol:'gesture-rate-gripper-v3',mode:next.mode==='XY_HOLD'?'XY':'Z',
+    interaction_modes:[next.mode],delta_task_m:{left:[...next.delta]},release_intent:[next.mode==='Z_OPEN'],
     measurement_id:next.measurement.measurement_id,sentAt:next.measurement.capture_epoch_ms,telemetry};
+  if(taskId==='push_t')packet.widths_m=[0];
+  return packet;
 }
 
 /** The controller consumes visible; valid is retained for research diagnostics. */

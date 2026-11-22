@@ -86,7 +86,8 @@ def start(args):
                 if status:break
             except (OSError,ValueError):time.sleep(.3)
         else:raise RuntimeError(f'Backend did not become ready; inspect {logs}')
-        print(f'Task: {task.id}\nPage: {url}\nRaw: {ROOT / "datasets" / task.id}\nLogs: {logs}',flush=True)
+        from dataset.common.storage import locations
+        print(f'Task: {task.id}\nPage: {url}\nRaw: {locations(ROOT)["raw"] / task.id}\nLogs: {logs}',flush=True)
         print('Keep this terminal open. Save/discard the episode before Ctrl+C.',flush=True)
         if not args.no_browser:webbrowser.open(url)
         while all(p.poll() is None for p in processes):

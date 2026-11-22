@@ -2,7 +2,7 @@
 
 2026-11-19新增视觉实验模块：`training/vision/`共用DINOv3实现，`training/act/vision.py`与`training/diffusion/vision.py`分别连接策略。配置在`config/experiments/dinov3_vits16_frozen/`，预训练资源在`assets/models/dinov3_vits16/`。使用方法与完整目录见[本轮实验说明](DINOV3_EXPERIMENT.md)，沿用现有训练和Rollout入口。
 
-本次整理只调整文件归属、导入路径和任务分派。场景参数、手势策略、物理控制、裁剪规则、网络数学和成功判据沿用重构前版本。正式 `datasets`、`outputs` 和历史权重不搬动、不重写。
+最初的目录重构只调整文件归属、导入路径和任务分派，历史产物保留原位置与指纹。本次数据流程新增自动裁剪视频与独立来源打包，取消人工审核界面；裁剪核心、Safe Stitch、物理控制、网络数学和成功判据保持原实现。新原件与处理版本分别写入 `datasets_raw` 和 `datasets`；旧原件仅通过显式迁移工具搬动，历史 Pack 和权重不重写。
 
 ## 1. 按环节找代码，再按任务找差异
 
@@ -25,7 +25,9 @@ paperA/
 │  └─ push_r/                    R 形任务采集入口
 ├─ dataset/
 │  ├─ manage_dataset.py          数据处理总入口
-│  ├─ common/                    Audit、裁剪、Safe Stitch、审核、Prepared、Pack
+│  ├─ common/                    Audit、裁剪、Safe Stitch、来源打包、Prepared、Pack、观看服务
+│  ├─ viewer/                    本地原片/裁剪视频对照与真实逐帧数值
+│  ├─ migrate_storage.py         旧原生会话的可核对迁移工具
 │  ├─ push_t/                    单臂推移证据和处理入口
 │  ├─ tray_to_platform/          双臂抓取证据和处理入口
 │  ├─ h_frame_push_align/        H 形双臂推移证据和处理入口
@@ -52,14 +54,15 @@ paperA/
 │  └─ assets/                    共享模型资源
 ├─ common/                       旧路径兼容与本次精确迁移记录
 ├─ config/                       共享默认配置和本机环境路径
-├─ datasets/<task_id>/           原始示范，注意是复数 datasets
+├─ datasets_raw/<task_id>/       完整原始示范
+├─ datasets/<task_id>/           CURRENT.json 与 processed_<timestamp>/ 完整版本
 ├─ outputs/{dataset,training,rollout}/<task_id>/
 ├─ logs/<task_id>/
 ├─ tests/                        回归检查
 └─ .local/checks/                工程验证产物，不作为正式示范
 ```
 
-`dataset` 是处理代码，`datasets` 是采集的数据。不要把原始示范放到代码子目录中。
+`dataset` 是处理代码，`datasets_raw` 是采集原件，`datasets` 是处理后的完整版本。Audit、Curation 和 Prepared 中间结果仍在 `outputs/dataset/<task_id>/`；历史 `training_packs/` 路径仅保留既有实验记录，新 Pack 默认写入 `datasets/<task_id>/processed_<timestamp>/`。新增文件职责、版本内部结构与迁移步骤见 [独立数据集说明](PORTABLE_DATASET.md)。
 
 每个环节的 `adapter.py` 是该任务的接入点。小文件直接调用公共实现是有意设计：例如三种双臂任务复用同一控制器，但抓取与推移分别解释接触、释放和完成证据。无需给每个任务复制整套裁剪算法、ACT 或 DP。
 

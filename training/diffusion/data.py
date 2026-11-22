@@ -12,7 +12,6 @@ import numpy as np
 
 from dataset.common import training_pack
 from dataset.common.prepare_paper_dataset import digest
-from dataset.common.sequence_stitching import VERSION as SEQUENCE_VERSION
 from training.act.data import wrap_actions
 from tasks.data_schema import DUAL, descriptor, schema_for
 from training.act.pack_data import (
@@ -136,20 +135,21 @@ def prepare_data(pack_path, task_id, config, check_hashes=False, engineering=Fal
     when the Pack is absent/incompatible. check_hashes=True opts into the older
     strict file audit and current task-source matching used by ACT.
     """
+    variant = config.get('variant', 'baseline')
     root, config = Path(pack_path).resolve(), _data_config(config)
     checked = training_pack.verify(root, check_hashes=check_hashes)
     manifest = checked["manifest"]
+    training_pack.validate_training_contract(manifest)
+    if manifest.get('auxiliary_training_available') is False and variant != 'baseline':
+        raise ValueError('Imported recorded-row data has raw hand logs but no auxiliary labels; use baseline')
     layout = schema_for(manifest)
     if manifest.get("task_id") != task_id:
         raise ValueError("Cross-task Pack input rejected")
     if bool(manifest.get("engineering_only")) != bool(engineering):
         raise ValueError("Engineering Pack requires explicit engineering scope; human and engineering data cannot mix")
-    if (manifest.get("version") != training_pack.VERSION
-            or manifest.get("sequence_contract") != SEQUENCE_VERSION
-            or manifest.get("cameras") != ["oblique"]
-            or manifest.get("state_dim") != layout.state_dim or manifest.get("action_dim") != layout.action_dim
-            or manifest.get("action_alignment") != training_pack.ALIGNMENT):
-        raise ValueError("A complete declared S16/A14 or S9/A7 single-oblique Safe Stitch Pack is required")
+    if (manifest.get("cameras") != ["oblique"]
+            or manifest.get("state_dim") != layout.state_dim or manifest.get("action_dim") != layout.action_dim):
+        raise ValueError("A complete declared S16/A14 or S9/A7 single-oblique dataset is required")
     split = copy.deepcopy(manifest["split"])
     train_keys = list(split["train"] if selected_train_keys is None else selected_train_keys)
     if (not train_keys or len(set(train_keys)) != len(train_keys)
@@ -186,7 +186,9 @@ def prepare_data(pack_path, task_id, config, check_hashes=False, engineering=Fal
         chunk_size=config["prediction_horizon"], image_size=config["image_size"],
         cached_image_size=[manifest["config"]["image_width"], manifest["config"]["image_height"]],
         image_transform="whole_frame_PyAV_RGB24_reformat_then_CHW_float32_div255",
-        target_semantics="future_only_original_next_control_tick_at_each_retained_anchor",
+        target_semantics=("recorded_row_target_at_each_untrimmed_anchor"
+            if manifest['action_alignment'] == training_pack.RECORDED_ALIGNMENT else
+            "future_only_original_next_control_tick_at_each_retained_anchor"),
         history_semantics="past_and_current_within_certified_run_repeat_run_first_observation",
         split=split, train_keys=train_keys, validation_keys=list(split["val"]),
         stats=stats, episodes=metadata, counts=counts,

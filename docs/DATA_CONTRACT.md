@@ -5,7 +5,7 @@ Task(task_id + task_version + task_binding)
   → Session(session_id, operator_id, seed)
   → Episode(episode_index / key, outcome, input_kind)
   → Audit / Curation(run_id，作为 dataset_version)
-  → Prepared(review_mode, 原始帧映射)
+  → Prepared(auto, 原始帧映射)
   → Training Pack(路径/目录名作为 pack_id + manifest SHA + split)
   → Training Run(run_id + variant + signature + checkpoint)
   → Rollout(evaluation_id + protocol + checkpoint SHA)
@@ -13,9 +13,11 @@ Task(task_id + task_version + task_binding)
 
 内部既有 `run_id`、`session`、`episode_index` 不为命名整齐而重复改写：上图给出统一含义。Episode key 是数据会话目录和 episode_index 的稳定组合；读取 manifest，不用创建时间推断来源。
 
-导航文件 `CURATION_CURRENT.json`、`PREPARED_CURRENT.json`、`TRAINING_PACK_CURRENT.json` 共用 `dataset.manage_dataset.write_navigation`：标准 JSON 序列化，UTF-8 无 BOM，中文采用 JSON Unicode 转义以兼容 Windows PowerShell 5.1 的默认读取；绝对路径使用 `/`，不手工拼接或替换 JSON 转义。写入同目录临时文件后原子替换，避免读取到半截 JSON。字段继续为 Curation 的 `selected_version/recent_versions`、Prepared 的 `path/curation`、Pack 的 `path/prepared`；候选与未完成 Pack 不更新 CURRENT。PowerShell 示例显式使用 `Get-Content -LiteralPath ... -Raw -Encoding UTF8 | ConvertFrom-Json`。导航修复不选择新版本、不改已有产物或其指纹，Unicode 转义只是文件表示，解析后仍得到中文路径。
+中间产物及历史兼容导航文件 `CURATION_CURRENT.json`、`PREPARED_CURRENT.json`、`TRAINING_PACK_CURRENT.json` 共用 `dataset.manage_dataset.write_navigation`：标准 JSON 序列化，UTF-8 无 BOM，中文采用 JSON Unicode 转义以兼容 Windows PowerShell 5.1 的默认读取；绝对路径使用 `/`，不手工拼接或替换 JSON 转义。写入同目录临时文件后原子替换，避免读取到半截 JSON。字段继续为 Curation 的 `selected_version/recent_versions`、Prepared 的 `path/curation`、Pack 的 `path/prepared`；候选与未完成 Pack 不更新 CURRENT。PowerShell 示例显式使用 `Get-Content -LiteralPath ... -Raw -Encoding UTF8 | ConvertFrom-Json`。导航修复不选择新版本、不改已有产物或其指纹，Unicode 转义只是文件表示，解析后仍得到中文路径。
 
 ## Task Registry
+
+新独立数据包另带 `storage_contract=papera-portable-dataset-v1`。操作路径全部相对包根目录，`sources.json` 保存逐条原始 metadata 内容和扫描范围内的采集种子；训练/rollout不再打开其中的历史原始路径。新导航 `datasets/<task>/CURRENT.json` 使用相对 `path` 与 `manifest_sha256`，候选及未完成包不更新它。具体目录和分享范围见 [独立数据集说明](PORTABLE_DATASET.md)。
 
 入口 `tasks.registry.get(task_id)` 返回经校验的 Task，`.config()` 合并共享采集配置和任务完整 scene 参数，`.binding()` 冻结身份。`tasks.artifacts` 负责跨 Raw/Audit/Prepared/Pack 的绑定检查。
 
@@ -31,13 +33,13 @@ Task Binding 含 task_id、task_version、scene_id、Manifest SHA、Schema、七
 
 ## Raw 契约
 
-本工程当前采集 `task3-papera-v2`，保留既有 LeRobot 数据分片、视频、JSONL 和物理快照，不重新发明 Raw 格式。外层按任务分目录：`datasets/<task_id>/<session-directory>`；失败目录附 `_failures`。放弃记录是研究记录，不是成功示范。
+本工程当前采集 `task3-papera-v2`，保留既有 LeRobot 数据分片、视频、JSONL 和物理快照，不重新发明 Raw 格式。外层按任务分目录：`datasets_raw/<task_id>/<session-directory>`；失败目录附 `_failures`。放弃记录是研究记录，不是成功示范。
 
 每条来源可追踪 task_id/binding/version、scene_id、session_id/session、episode_index、operator_id、seed/session_seed/scene_index、outcome、input_kind、冻结 config/config_hash、相机及字段契约、控制策略版本和来源指纹。研究 JSONL 保留 accepted/rejected 输入、置信度、身份、measurement ID、event ID、控制 tick、时间映射、手势/骨架、暂停和执行结果。没有默认保存真人摄像头视频。
 
 `input_kind=human_teleop` 且成功的正式示范才能进入普通 Dataset 流程。`scripted_test` 的失败工程保存只能走 `.local/checks/pipeline` 和显式 `--engineering`；任务成功仍为 false，不能伪造为正式候选。
 
-当前网页展示 top/front/oblique 三路（一主画面+两辅助，可切换主视图），保留自动模式XY看top、Z看front，也可手动选择oblique；当前页面的斜视（side）统一使用 oblique 命名。oblique 是唯一录制与模型输入视角，top/front 只辅助观察、不录制。新采集按 `config/recording.json` 只生成 oblique 原视频，完整物理快照与控制证据继续保存。后端和网页代理分别提供相应实时预览。录制器、LeRobot features、相机清单及逐帧映射只声明实际生成的视角，不能把未生成的视频宣称为已保存。单视角审核直接使用 oblique；历史含 oblique 的三/四视角原件用 top/front/oblique 审核，历史派生数据继续严格解析其原始三视图来源。
+当前网页展示 top/front/oblique 三路（一主画面+两辅助，可切换主视图），保留自动模式XY看top、Z看front，也可手动选择oblique；当前页面的斜视（side）统一使用 oblique 命名。oblique 是唯一录制与模型输入视角，top/front 只辅助观察、不录制。新采集按 `config/recording.json` 只生成 oblique 原视频，完整物理快照与控制证据继续保存。后端和网页代理分别提供相应实时预览。录制器、LeRobot features、相机清单及逐帧映射只声明实际生成的视角，不能把未生成的视频宣称为已保存。本地观看页对照同一 oblique 的原片与裁剪后视频，不再提供人工审核。兼容的历史多视角原件仍按冻结的相机布局核验；旧派生数据保留其原始视图来源，新 Pack 只生成 oblique 输入和对应观看视频。
 
 录制输出视角与物理任务绑定分开：`collection.config.recording_config(task)` 在任务配置上应用输出选择，得到的完整配置及指纹写入 Raw；历史冻结配置不应用当前选项。任务、相机定义、State/Action Schema和裁剪不因此改变。新采集为 oblique 单视角，历史 top/front/oblique、top/front/side 三视角及 top/front/side/oblique 四视角继续兼容；不接受意外缺失一两路的混合布局。Training Pack 仍只构建 oblique 图像输入。
 
@@ -68,7 +70,7 @@ Task Binding 含 task_id、task_version、scene_id、Manifest SHA、Schema、七
 
 ## 裁剪与 Safe Stitch 时间轴
 
-正式流程：完整性检查 → 每帧事实证据 → 裁剪候选 → Safe Stitch → 人工覆盖校验 → Prepared → Pack。Task Adapter 提供任务事件语义，ACT 和 DP 读取同一份 Dataset 已认证的虚拟序列。
+正式流程：完整性检查 → 每帧事实证据 → 自动裁剪 → Safe Stitch → Prepared → Pack。Task Adapter 提供任务事件语义，ACT 和 DP 读取同一份 Dataset 已认证的虚拟序列。新流程不读取人工审核文件。
 
 两个时钟始终分开：
 
@@ -79,7 +81,7 @@ Task Binding 含 task_id、task_version、scene_id、Manifest SHA、Schema、七
 
 例如原帧100、101、200、201：只有 Dataset 明确认证101→200为安全拼接时，ACT/DP动作块可以跨越。Episode、重置、人工排除或拒绝拼接形成硬边界；未来不足30步则 Padding。DP历史观察也只在同一合法序列内取帧，首部不足时重复该序列首帧。训练不重新判断距离阈值，不根据看起来流畅的视频重新拼接。
 
-真实开合、接触建立/解除和物理收敛仍由原证据保护。未知手势不等于静止；是否压缩仍看原有机器人/物理规则。人工决定与自动证据分开保存。`data_ready` 表示结构可读，`training_ready/approved=false` 仍提醒质量审批没有被代码自动完成，不等于训练读取器未实现。
+真实开合、接触建立/解除和物理收敛仍由原证据保护。未知手势不等于静止；是否压缩仍看原有机器人/物理规则。新正式独立包的 `data_ready/training_ready=true` 表示自动处理与结构核验通过，不声明人工批准或策略成功；工程包仍受 scripted_test 限制。历史包保留原来的标记含义。
 
 `config/curation.json` 的 `stitching.event_policy=verified_execution_v1` 启用执行证据判定：`event_continuity.py` 由裁剪和拼接共同调用。普通状态上报、追踪恢复导致的拒绝/暂停、无待执行动作的基准重建及冗余释放取消，不按名称直接截断。必须配对事件前后的连续控制 tick，检查来源、事件顺序、实际接受目标、夹爪授权/执行和接触没有变化；实际执行事件的目标也须与两侧 tick 相符。事件通过后，整个缺口仍须通过物理运动、累计变化和两端因果动作检查。证明保存为 `gaps[].checks.event_continuity_checks`，不将缺失证据补成“没变化”。重置、跨会话、缺控制记录、协作冲突、手动排除及不能解释的跳变仍不能认证；真实开合和接触过程保留。保留完整原始运动时，这些运动帧可以仍属于同一连续训练序列。
 
@@ -89,7 +91,7 @@ Task Binding 含 task_id、task_version、scene_id、Manifest SHA、Schema、七
 
 ## 全量训练与固定终点契约
 
-`experiment_protocol=all_train_fixed_last_v1`要求Pack的`split.version=papera-all-train-v1`：train包含所有合格Episode，val与val_sessions为空；来源会话和Episode身份保留。归一化只读该训练成员集合。新建Pack默认此划分；`all-train --pack <old> --output <new>`复制元信息、硬链接只读数组，保留`split_origin`，不修改原Pack/原件或重新裁剪。只有显式`--select`更新导航。
+`experiment_protocol=all_train_fixed_last_v1`要求Pack的`split.version=papera-all-train-v1`：train包含所有合格Episode，val与val_sessions为空；来源会话和Episode身份保留。归一化只读该训练成员集合。新建Pack默认此划分；`all-train --pack <old> --output <new>`复制元信息、硬链接只读数组，保留`split_origin`，不修改原Pack/原件或重新裁剪。只有显式`--select`更新导航；输出位于 `datasets/<task_id>/` 内时同时发布任务数据目录内的相对导航 `CURRENT.json` 和兼容的 `outputs/dataset/<task_id>/TRAINING_PACK_CURRENT.json`。输出在其他目录时只更新后者，观看需明确传 `preview --run`。重新划分旧包不会补齐缺失的冻结来源，旧包独立化须从完整原件重新构建。
 
 ACT预算60k、DP预算100k；同算法Baseline/Gesture预算相同。Checkpoint仍保留全部恢复状态；当前正式协议不写Best，也不创建空验证DataLoader。最终评估同时核实完成状态、配置预算、checkpoint步数及Last文件身份；DP另核对EMA更新步数。Rollout采用ACT时间集成（K30、每观察帧预测、系数0.01）及DP A8；CUDA、无realtime、50个预先固定随机初态、60秒仿真上限。新协议必须新建训练运行，旧结果保持原身份。
 
@@ -154,11 +156,11 @@ Evaluation manifest 保存task、checkpoint SHA、Pack/source SHA、初态、代
 
 `tray_to_platform`（`HIGHWALL_PLATFORM`）沿用同一单 oblique、S16/A14、60 Hz 控制、30 Hz 图像及 Safe Stitch 时间轴，不引入新的训练输入、Action 编码或 ACT 分支。
 
-来源由 Task Binding 和录制时冻结的完整 config 保存：`scene.paper_object`、`scene.platform_task.geometry_version`、`scene.placement_platform`、随机初态/seed、相机、控制协议，以及 `scene.py`/`success.py`/评估配置的 SHA。平台顶面 Z=0.45 与目标 body Z=0.484 必须分别解释；底面偏移为 -0.034，物体位置字段不能被当作台顶或质心坐标。质量和惯量来自任务实际碰撞盒，具体尺寸与计算入口见 [ADD_TASK.md](ADD_TASK.md#6-已实现示例高侧壁托盘放置至-10-cm-高台)。正式原件位于 `datasets/tray_to_platform/`；处理、训练、评估的输出继续按该 task_id 隔离。
+来源由 Task Binding 和录制时冻结的完整 config 保存：`scene.paper_object`、`scene.platform_task.geometry_version`、`scene.placement_platform`、随机初态/seed、相机、控制协议，以及 `scene.py`/`success.py`/评估配置的 SHA。平台顶面 Z=0.45 与目标 body Z=0.484 必须分别解释；底面偏移为 -0.034，物体位置字段不能被当作台顶或质心坐标。质量和惯量来自任务实际碰撞盒，具体尺寸与计算入口见 [ADD_TASK.md](ADD_TASK.md#6-已实现示例高侧壁托盘放置至-10-cm-高台)。新采集原件位于 `datasets_raw/tray_to_platform/`；处理、训练、评估的输出继续按该 task_id 隔离。
 
 采集 `collection_success` 与 Rollout `rollout_monitor` 共同使用 `tasks/tray_to_platform/success.py::PlatformSuccessMonitor`，任务判据标识为 `papera-highwall-platform-contained-v2`（任务版本1.1.0）。目标朝向误差仅记录诊断，不作为成功条件。要求真实双指双臂抓持历史、稳定离桌抬升历史、最终 XY/高度/速度达标、台面容纳、双爪指令和实际开度至少 50%、无手指接触，并在真实平台支撑下持续稳定后 DONE。支撑证据同时核对 `support_surface="placement_platform"`、`support_ready` 和平台法向载荷；仅有目标位姿、桌面接触或支撑物名字均不算成功。评估配置保留通用半开 `success_criterion` 供原协议校验，另明确 `task_success_criterion`；实际监视器证据同时输出任务判据与 `opening_criterion`，不能只看通用半开名称判断任务要求。共享碰撞、失抓和 IK 保护保持原实现。
 
-Dataset 复用现有 tray Adapter、事实证据和裁剪核心。**任务 DONE 与离线“释放完成”是两个不同判断**：现有 `curation_rules.py` 的释放尾段确认仍检查实际开度接近最大值（`protection.open_width_tolerance_m`），因此合法半开 DONE 的尾部可能保守保留、标记待复查，而没有立即裁到完成后 3 帧。原始成功标记不因此变成失败；本轮不改裁剪阈值，也不伪造全开事件。审核这类尾段后再按正式流程导出 Prepared。
+Dataset 复用现有 tray Adapter、事实证据和裁剪核心。**任务 DONE 与离线“释放完成”是两个不同判断**：现有 `curation_rules.py` 的释放尾段确认仍检查实际开度接近最大值（`protection.open_width_tolerance_m`），因此合法半开 DONE 的尾部可能保守保留、标记待复查，而没有立即裁到完成后 3 帧。原始成功标记不因此变成失败；本轮不改裁剪阈值，也不伪造全开事件。新自动流程保留这些无法确认的尾帧及原证据，再按正式流程生成 Prepared；观看页面可逐帧检查，但没有人工批准或覆盖环节。
 
 seed 0、1、2、3、17 的完整物理脚本搬运已达 DONE；工程记录仍须标记 `scripted_test`，不能归入真人正式训练候选。另有两条正式Recorder保存的工程失败记录通过Audit→Safe Stitch→Prepared→Pack：422原始帧、256保留帧、2处安全拼接，验证按会话分开。这些结果证明有限初态的物理任务和数据通路，未验证真人操作质量、总体随机成功率或模型策略成功率。脚本释放请求为80 mm；40 mm半开阈值的边界验证来自单元测试，并非停在半开位置的专门动态试验。
 

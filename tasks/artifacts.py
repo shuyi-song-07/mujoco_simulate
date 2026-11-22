@@ -16,7 +16,8 @@ def _validate_prepared_sources(manifest):
 def source_contract(refs):
     bindings=[]; engineering=[]
     for ref in refs:
-        p=Path(ref['metadata_path'])
+        from dataset.common.storage import resolve_raw
+        p=resolve_raw(ref['metadata_path'])
         m=json.loads(p.read_text(encoding='utf-8'))
         binding=m.get('task_binding')
         validate_binding(binding)

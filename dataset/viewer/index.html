@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>数据裁剪查看</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div id="crop-view-layout"><div class="cv-app">
+ <header class="cv-header"><h1>数据裁剪查看</h1><span id="version" class="cv-muted"></span></header>
+ <p id="error" role="alert" hidden></p>
+ <div class="cv-shell">
+  <aside class="cv-sidebar"><h2 id="task">示范列表</h2><nav id="episodes" class="cv-list" aria-label="示范选择"></nav></aside>
+  <main class="cv-body" id="content" hidden>
+   <div class="cv-videos">
+    <section class="cv-player"><div class="cv-player-head"><h2>原始视频</h2><span id="raw-count"></span></div><div class="cv-screen"><video id="raw-video" muted playsinline preload="metadata" aria-label="原始视频"></video><div id="raw-empty" class="cv-empty" hidden>未提供原始视频</div></div><p id="raw-time" class="cv-caption"></p></section>
+    <section class="cv-player"><div class="cv-player-head"><h2>裁剪后视频</h2><span id="cut-count"></span></div><div class="cv-screen"><video id="cut-video" muted playsinline preload="metadata" aria-label="裁剪后视频"></video><div id="cut-empty" class="cv-empty" hidden>此帧已删除</div></div><p id="cut-time" class="cv-caption"></p></section>
+   </div>
+   <div class="cv-controls" aria-label="播放和逐帧控制">
+    <div class="cv-pair"><button id="raw-mode" aria-pressed="true">原始</button><button id="cut-mode" aria-pressed="false">裁剪后</button></div><span class="cv-separator" aria-hidden="true"></span>
+    <div class="cv-pair"><button id="prev">前一帧</button><button id="play" class="cv-primary">播放</button><button id="next">后一帧</button></div>
+    <select id="speed" aria-label="播放速度"><option value="0.5">0.5 倍</option><option value="1" selected>1 倍</option><option value="2">2 倍</option></select>
+    <label class="cv-pair"><span id="number-label">原始帧</span><input id="number" type="number" min="1" step="1" required aria-label="跳转帧数"></label><button id="go">跳转</button>
+   </div>
+   <section aria-label="保留和删除帧分布">
+    <div class="cv-timeline-top"><h2>原始帧时间条</h2><div class="cv-legend"><span><i class="cv-dot keep"></i><span id="kept-count"></span></span><span><i class="cv-dot cut"></i><span id="removed-count"></span></span></div></div>
+    <div class="cv-track"><div class="cv-segments" id="segments" aria-hidden="true"></div><input id="seek" type="range" min="0" step="1" value="0" aria-label="按原始帧定位"></div>
+    <div class="cv-ticks" id="ticks" aria-hidden="true"></div>
+    <div class="cv-time-detail"><p id="map" aria-live="polite"></p><div class="cv-pair"><button id="prev-seam">上一剪接点</button><button id="next-seam">下一剪接点</button></div></div>
+   </section>
+   <section class="cv-data"><div class="cv-data-head"><div><h2>逐帧数值对比</h2><p class="cv-muted" id="compare"></p></div><div class="cv-pair"><button id="action" aria-pressed="true">动作 a</button><button id="state" aria-pressed="false">状态 s</button></div></div><div class="cv-tablegrid" id="tables"></div></section>
+  </main>
+ </div>
+</div></div>
+<script src="/frame_metrics.js"></script><script src="/app.js"></script>
+</body></html>

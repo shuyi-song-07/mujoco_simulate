@@ -2,6 +2,7 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -123,17 +124,35 @@ class SingleArmSchemaTests(unittest.TestCase):
         from dataset.task3 import prepare_paper_dataset as prepared
         from dataset.task3.training_pack import build, verify, read_episode
         from tasks.registry import get
+        from simulation.mujoco.dual_arm.config import config_hash
+        from simulation.mujoco.dual_arm.render_identity import render_identity
         from tests.task3.test_single_view_prepared_pack import fixture
         temporary_root = Path(__file__).resolve().parents[2]/'.local/checks/single_arm_push_t/tmp'
         temporary_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=temporary_root) as temporary:
             root = Path(temporary)
             run, manifest, split = fixture(root)
-            manifest.update(task_id='push_t', task_binding=get('push_t').binding(), data_schema=descriptor(SINGLE))
+            task=get('push_t')
+            collection=task.config()
+            manifest.update(task_id=task.id, task_binding=task.binding(), data_schema=descriptor(SINGLE))
             for ep in manifest['episodes']:
                 path = run/ep['index_path']
                 prepared.write_rows(path, single(prepared.read_rows(path)))
                 ep['index_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+                metadata_path=Path(ep['source_ref']['metadata_path'])
+                metadata=json.loads(metadata_path.read_text(encoding='utf-8'))
+                metadata.update(task_id=task.id, task_binding=collection['task_binding'],
+                    scene_id=collection['task_binding']['scene_id'], session=ep['session'],
+                    config=collection, config_hash=config_hash(collection),
+                    render_identity=render_identity(collection), data_schema=descriptor(SINGLE),
+                    state_names=SINGLE.state_names, action_names=SINGLE.action_names,
+                    action_units=['m','m','m','rad','rad','rad','m'])
+                prepared.write_json(metadata_path,metadata)
+                for record in ep['source_fingerprints']:
+                    if Path(record['path']) == metadata_path:
+                        record.update(sha256=hashlib.sha256(metadata_path.read_bytes()).hexdigest(),
+                                      size=metadata_path.stat().st_size,
+                                      mtime_ns=metadata_path.stat().st_mtime_ns)
             prepared.write_json(run/'manifest.json', manifest)
             with patch.object(prepared, 'load_episode', return_value={'load_errors': [], 'measurements': {}}):
                 result = prepared.prepare(run, root/'prepared', review_mode='auto')

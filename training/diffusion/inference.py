@@ -34,5 +34,8 @@ def load_policy(checkpoint, device='cpu'):
     metadata['image_size'] = saved['config']['image_size']
     metadata['sampler'] = 'official_diffusers_DDPM'
     metadata['image_crop_shape'] = list(model.config.crop_shape) if model.config.crop_shape is not None else None
-    metadata['action_alignment'] = 'first_prediction_is_next_legal_control_tick_after_latest_observation'
+    from dataset.common.training_pack import RECORDED_ALIGNMENT
+    metadata['action_alignment'] = ('first_prediction_is_recorded_row_target_for_latest_observation'
+        if saved['data_binding'].get('action_alignment') == RECORDED_ALIGNMENT else
+        'first_prediction_is_next_legal_control_tick_after_latest_observation')
     return model, normalizer, metadata

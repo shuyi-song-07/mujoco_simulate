@@ -15,6 +15,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+from .storage import resolve_raw
 
 import av
 import numpy as np
@@ -135,7 +136,7 @@ def discover_episodes(input_root: Path, *, engineering=False) -> list[dict]:
     Broken/duplicate indexes raise explicitly rather than silently omitting data.
     Unsupported successful schemas remain candidates and fail the actual audit.
     """
-    root = Path(input_root).resolve()
+    root = resolve_raw(input_root).resolve()
     if engineering:
         from tasks.registry import ROOT
         if not root.is_relative_to(ROOT/'.local/checks'):
@@ -143,7 +144,9 @@ def discover_episodes(input_root: Path, *, engineering=False) -> list[dict]:
     if (root / "meta/info.json").is_file():
         roots = [root]
     else:
-        if (root / "datasets").is_dir():
+        if (root / "datasets_raw").is_dir():
+            root = root / "datasets_raw"
+        elif (root / "datasets").is_dir():
             root = root / "datasets"
         roots = sorted(p.parent.parent for p in root.glob("*/meta/info.json"))
     result = []
@@ -198,7 +201,7 @@ def load_episode(ref: dict) -> dict:
     Load failures are kept in `load_errors`, so callers can produce an explicit
     failed report instead of losing a candidate from the review inventory.
     """
-    root = Path(ref["dataset_root"]).resolve()
+    root = resolve_raw(ref["dataset_root"]).resolve()
     i = int(ref["episode_index"])
     result = {"ref": ref, "metadata": {}, "snapshots": {}, "frames": [], "controls": [],
         "measurements": {}, "measurement_sources": {}, "accepted_events": {}, "executed_events": [],
@@ -208,7 +211,7 @@ def load_episode(ref: dict) -> dict:
     errors = result["load_errors"]
 
     def source(path):
-        p = _inside(root, Path(path))
+        p = _inside(root, resolve_raw(path))
         if p not in result["source_files"]:
             result["source_files"].append(p)
             result["_source_stats"][str(p)] = _signature(p)
@@ -219,7 +222,7 @@ def load_episode(ref: dict) -> dict:
         result["cameras"] = camera_layout(info)
         result["dataset_metadata"] = _json(source(root / "meta/task3.json"))
         frozen = result["metadata"] = _json(source(ref["metadata_path"]))
-        archive = Path(ref["metadata_path"]).parent
+        archive = resolve_raw(ref["metadata_path"]).parent
         camera_manifest, camera_index = archive / 'camera_manifest.json', archive / 'camera_frame_index.jsonl'
         if (camera_manifest.exists() or camera_index.exists()
                 or 'oblique' in frozen.get('recording_cameras', [])):
@@ -259,7 +262,7 @@ def load_episode(ref: dict) -> dict:
                 "start_s": float(ep[f"videos/{key}/from_timestamp"]),
                 "end_s": float(ep[f"videos/{key}/to_timestamp"]),
                 "fps": float(info["fps"]), "frame_count": int(ep["length"])})
-        from dataset.task3.review_sources import provenance_path, review_sources
+        from dataset.common.media_sources import provenance_path, review_sources
         provenance = provenance_path(root)
         if provenance is not None:
             source(provenance)

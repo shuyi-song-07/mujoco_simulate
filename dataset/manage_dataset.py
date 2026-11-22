@@ -1,4 +1,4 @@
-"""唯一入口：单视角原件 → 事实裁剪 → auto/reviewed → Prepared → Training Pack。
+"""唯一入口：单视角原件 → 自动裁剪 → Prepared → 可独立使用的数据集。
 
 Every run has its own output. Raw recordings and historical results are
 immutable. The single-view pack has an independent reader; ACT adaptation is separate.
@@ -19,7 +19,8 @@ if str(ROOT) not in sys.path:
 
 from dataset.common import prepare_paper_dataset as pipeline
 from dataset.common.curation_io import clear_input_caches, discover_episodes
-from dataset.common.review_server import serve_review
+from dataset.common.viewer_server import serve_viewer
+from dataset.common.storage import locations
 from dataset.common.curation_rules import load_config, validate_config
 from dataset.common.rebuild_curation import build, sha, validate_source
 
@@ -59,8 +60,10 @@ class DatasetWorkflow:
         self.root = Path(root).resolve()
         self.engineering = engineering
         self.base = self.root / ('.local/checks/pipeline' if engineering else '.')
-        self.source = self.base / 'datasets' / task_id
-        self.output = self.base / 'outputs/dataset' / task_id
+        paths = locations(self.root, engineering=engineering)
+        self.source = paths['raw'] / task_id
+        self.processed = paths['processed'] / task_id
+        self.output = paths['reports'] / task_id
 
     @property
     def processing(self):
@@ -98,7 +101,7 @@ class DatasetWorkflow:
         self.output.mkdir(parents=True, exist_ok=True)
         columns = ["run", "window_frames", "minimum_static_frames", "intent_stable_frames", "before_frames",
                    "after_frames", "episodes", "raw_frames", "kept_frames",
-                   "filtered_frames", "output_directory", "review_file", "training_ready"]
+                   "filtered_frames", "output_directory", "training_ready"]
         temporary = self.output / "CURATION_CATALOG.csv.partial"
         with temporary.open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=columns)
@@ -114,7 +117,7 @@ class DatasetWorkflow:
                     "after_frames": cfg["context"]["after_frames"],
                     **{k: m["summary"].get(k) for k in
                        ("episodes", "raw_frames", "kept_frames", "filtered_frames")},
-                    "output_directory": str(p), "review_file": str(p / "reviews.json"),
+                    "output_directory": str(p),
                     "training_ready": False,
                 })
         temporary.replace(self.output / "CURATION_CATALOG.csv")
@@ -190,50 +193,35 @@ class DatasetWorkflow:
                 raise ValueError("索引已被修改；请重新处理，不要直接编辑结果文件。")
         return run, current
 
-    def review(self, run, port=8025, review_source=None, *, candidate=False):
-        run, current = self._version(run, allow_history=True)
-        if current:
-            if not candidate:
-                self._remember([run])
-            print(f"审核保存到：{run / 'reviews.json'}", flush=True)
-        else:
-            print("历史结果只读：不保存审核、不生成新的裁剪预览。", flush=True)
-        options = {'review_source': review_source} if review_source is not None else {}
-        serve_review(run, port=port, read_only=not current, **options)
-
-    def preview(self, run=None, port=8026, *, open_browser=True):
-        """Inspect frozen cuts, including older scenes; never approve or export."""
+    def preview(self, run=None, port=8026, *, open_browser=True, raw_root=None):
         if run is None:
-            pointer = self.output / 'CURATION_CURRENT.json'
+            pointer = self.processed / 'CURRENT.json'
             if not pointer.is_file():
-                raise ValueError('尚无 CURATION_CURRENT.json，请先 process，或用 --run 指定裁剪结果')
-            try:
-                selected = json.loads(pointer.read_text(encoding='utf-8-sig'))['selected_version']
-            except (ValueError, KeyError) as exc:
-                raise ValueError(f'导航文件无效：{pointer}；不能按时间猜测版本') from exc
-            if not isinstance(selected, str) or not selected.strip() or not Path(selected).is_absolute():
-                raise ValueError('selected_version 必须为非空绝对路径')
-            run = selected
+                raise ValueError('尚无完整处理数据集，请先 build，或用 --run 指定 datasets 中的版本')
+            selected = json.loads(pointer.read_text(encoding='utf-8'))
+            from dataset.common.training_pack import within
+            run = within(self.processed, selected['path'])
+            if sha(run/'manifest.json') != selected.get('manifest_sha256'):
+                raise ValueError('CURRENT 对应的数据清单已变化，请明确指定完整数据版本')
         run = Path(run).resolve()
         manifest = json.loads((run/'manifest.json').read_text(encoding='utf-8'))
-        # Preview does not load a current scene or turn old provenance into new
-        # training data. Formal prepare/pack retain their exact binding checks.
-        if (manifest.get('task_id') != self.task.id or
-                manifest.get('task_binding', {}).get('task_id') != self.task.id):
-            raise ValueError('Cross-task preview rejected')
-        if bool(manifest.get('engineering_only')) != bool(self.engineering):
-            raise ValueError('Engineering and human preview scopes cannot be mixed')
-        if (manifest.get('version') != pipeline.VERSION or
-                manifest.get('pipeline_stage') != 'curation' or not manifest.get('episodes')):
-            raise ValueError('请选择包含记录的 Curation 结果，不能预览 Audit/Prepared/Pack')
-        for episode in manifest['episodes']:
-            index = pipeline.inside(run, run/episode['index_path'])
-            if sha(index) != episode.get('index_sha256'):
-                raise ValueError('裁剪索引指纹不一致，拒绝生成预览')
-        print(f'只读自动裁剪预览：{run}\n使用原版本保留帧；不改变训练资格或 CURRENT。', flush=True)
-        serve_review(run, port=port, read_only=True, frozen_preview=True, open_browser=open_browser)
+        if manifest.get('task_id') != self.task.id or bool(manifest.get('engineering_only')) != self.engineering:
+            raise ValueError('数据任务或工程测试范围不匹配')
+        if not manifest.get('complete') or manifest.get('storage_contract') != 'papera-portable-dataset-v1':
+            raise ValueError('请选择完整的可独立使用数据集；旧裁剪结果需要重新 build')
+        serve_viewer(run, port=port, raw_root=raw_root, open_browser=open_browser)
 
-    def prepare(self, run, review_mode='reviewed', output=None, *, candidate=False):
+    def build(self, *, source=None, config=None, workers=2, recorded=False):
+        if recorded:
+            from dataset.recorded_collection import process_recorded, prepare_recorded
+            runs = process_recorded(self, source=source, config=config, workers=workers)
+            prepared = prepare_recorded(self, runs, allow_recorded=True, workers=workers)
+        else:
+            runs = self.process(source=source, config=config, workers=workers)
+            prepared = self.prepare(runs[-1])
+        return self.pack(prepared)
+
+    def prepare(self, run, review_mode='auto', output=None, *, candidate=False):
         run, _ = self._version(run)
         target = Path(output).resolve() if output is not None else self.output / "prepared" / f"prepared_{'candidate_' if candidate else ''}{stamp()}"
         self.processing.prepare(run, target, review_mode=review_mode)
@@ -253,7 +241,7 @@ class DatasetWorkflow:
             review_mode = manifest.get('review_mode')
             if review_mode not in ('auto', 'reviewed'):
                 raise ValueError('Prepared must declare its auto/reviewed selection mode')
-            target = self.output / 'training_packs' / f'{"candidate_" if candidate else ""}{review_mode}_{stamp()}'
+            target = self.processed / f'{"candidate_" if candidate else ""}processed_{stamp()}'
         else:
             target = Path(output).resolve()
         if resume and split_file is None and (target/'build.json').is_file():
@@ -262,11 +250,20 @@ class DatasetWorkflow:
         report = self.processing.pack(prepared, target, split_file=split_file,
             width=width, height=height, resume=resume, continue_on_error=continue_on_error)
         if report.get('complete') and not candidate:
-            write_navigation(self.output / 'TRAINING_PACK_CURRENT.json', {
-                'path': target.as_posix(), 'prepared': Path(prepared).resolve().as_posix(),
-                'reader': 'dataset.common.training_pack.read_episode', 'training_started': False})
+            self.select_pack(target, prepared=prepared)
         return report
 
+    def select_pack(self, target, *, prepared=None):
+        target = Path(target).resolve()
+        navigation = {'path': target.as_posix(),
+            'reader': 'dataset.common.training_pack.read_episode', 'training_started': False}
+        if prepared is not None:
+            navigation['prepared'] = Path(prepared).resolve().as_posix()
+        write_navigation(self.output/'TRAINING_PACK_CURRENT.json', navigation)
+        if target.is_relative_to(self.processed.resolve()):
+            write_navigation(self.processed/'CURRENT.json', {
+                'path': target.relative_to(self.processed.resolve()).as_posix(),
+                'manifest_sha256': sha(target/'manifest.json')})
 
     def create_split(self, prepared):
         from dataset.splits import all_train
@@ -278,42 +275,41 @@ class DatasetWorkflow:
 
 def preview_menu(task_id=None, port=8026, *, open_browser=True):
     from tasks.registry import discover
-    import socket
-    tasks = [task for task in discover().values() if task.manifest['status'] == 'ready']
+    tasks = [t for t in discover().values() if t.manifest['status'] == 'ready']
     if task_id is None:
-        for number, task in enumerate(tasks, 1):
-            print(f'{number}. {task.id} — {task.manifest["display_name"]}')
+        for n, task in enumerate(tasks, 1): print(f'{n}. {task.id} — {task.manifest["display_name"]}')
         choice = input('选择任务编号或 task_id（0 退出）：').strip()
         if choice == '0': return
         task_id = tasks[int(choice)-1].id if choice.isdigit() and 1 <= int(choice) <= len(tasks) else choice
     workflow = DatasetWorkflow(task_id)
-    print(f'数据：{workflow.source}\n输出：{workflow.output}')
-    print('1. 预览 CURRENT 指定的自动裁剪结果\n2. 选择已有裁剪版本预览\n3. 运行正式自动裁剪，再预览新结果\n0. 退出')
-    choice = input('请选择：').strip()
-    if choice == '0': return
-    run = None
-    if choice == '2':
-        runs = workflow.list_runs()
-        if not runs: raise ValueError('没有可选择的裁剪版本，请先运行自动裁剪')
-        for number, item in enumerate(runs, 1): print(f'{number}. {item["path"]}')
-        selected = input('选择版本编号：').strip()
-        if not selected.isdigit() or not 1 <= int(selected) <= len(runs): raise ValueError('无效版本编号')
-        run = runs[int(selected)-1]['path']
-    elif choice == '3':
-        run = workflow.process(workers=2)[-1]
-    elif choice != '1': raise ValueError('无效菜单选项')
-    # Never terminate/reuse another process or discard its unsaved review.
-    for candidate in range(port, min(port+20, 65536)):
+    print(f'原始数据：{workflow.source}\n处理数据：{workflow.processed}')
+    runs = []
+    for path in sorted(workflow.processed.glob('*/manifest.json')):
         try:
-            with socket.socket() as sock:
-                if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                sock.bind(('127.0.0.1', candidate))
-            break
-        except OSError: continue
-    else: raise ValueError('附近端口均不可用，请通过 -Port 指定空闲端口')
-    if candidate != port: print(f'端口 {port} 已占用，使用 {candidate}；旧服务保持不变。')
-    workflow.preview(run, candidate, open_browser=open_browser)
+            manifest = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if (manifest.get('complete') and manifest.get('storage_contract') == 'papera-portable-dataset-v1'
+                and manifest.get('task_id') == task_id and not manifest.get('engineering_only')):
+            runs.append(path.parent)
+    if not runs: raise ValueError('没有处理后的数据版本；请先 build 或下载完整处理版本到 datasets')
+    for n, path in enumerate(runs, 1): print(f'{n}. {path.name}')
+    selected = input('选择版本编号（回车查看 CURRENT）：').strip()
+    if selected and (not selected.isdigit() or not 1 <= int(selected) <= len(runs)):
+        raise ValueError('无效版本编号')
+    import socket
+    for actual_port in range(port, min(port + 20, 65536)):
+        with socket.socket() as check:
+            try:
+                check.bind(('127.0.0.1', actual_port))
+            except OSError:
+                continue
+        break
+    else:
+        raise ValueError('附近端口已占用，请用 --port 指定其他端口')
+    if actual_port != port:
+        print(f'端口 {port} 已占用，本次使用 {actual_port}。', flush=True)
+    workflow.preview(runs[int(selected)-1] if selected else None, actual_port, open_browser=open_browser)
 
 
 def main(argv=None):
@@ -322,19 +318,24 @@ def main(argv=None):
     p.add_argument('--engineering',action='store_true',help='Only .local/checks/pipeline scripted-test data; never human training')
     sub=p.add_subparsers(dest='command',required=True)
     sub.add_parser('locations');sub.add_parser('list')
+    a=sub.add_parser('build',help='Automatically process, export and verify a portable dataset');a.add_argument('--source',type=Path);a.add_argument('--config',type=Path);a.add_argument('--workers',type=int,default=2);a.add_argument('--recorded-collection',action='store_true')
+    a=sub.add_parser('import-recorded',help='Import an untrimmed legacy single-arm pick dataset; preserve its recorded-row targets')
+    a.add_argument('--source-pack',type=Path,required=True)
+    a.add_argument('--source-raw',type=Path,required=True)
+    a.add_argument('--output',type=Path)
     a=sub.add_parser('process');a.add_argument('--config',type=Path);a.add_argument('--fresh',action='store_true');a.add_argument('--workers',type=int,default=2)
-    a.add_argument('--source',type=Path,help='Optional complete native recording root; default datasets/<task>')
+    a.add_argument('--source',type=Path,help='Optional complete native recording root; default datasets_raw/<task>')
     a.add_argument('--recorded-collection',action='store_true',
                    help='Explicitly group recordings that differ only in frozen gesture score thresholds; keep task/scene/camera checks')
     a=sub.add_parser('reclip');a.add_argument('--audit',type=Path,required=True);a.add_argument('--config',type=Path)
     env=json.loads((ROOT/'config/environments.json').read_text(encoding='utf-8'))
     for command in ('preview', 'preview-menu'):
         a=sub.add_parser(command)
-        a.add_argument('--port',type=int,default=env['review_port'])
+        a.add_argument('--port',type=int,default=env.get('viewer_port',env.get('review_port',8026)))
         a.add_argument('--no-browser',action='store_true')
-        if command == 'preview': a.add_argument('--run',type=Path)
-    a=sub.add_parser('review');a.add_argument('--run',type=Path,required=True);a.add_argument('--port',type=int,default=env['review_port'])
-    a=sub.add_parser('prepare');a.add_argument('--run',type=Path,nargs='+',required=True);a.add_argument('--review-mode',choices=['auto','reviewed'],default='auto')
+        if command == 'preview':
+            a.add_argument('--run',type=Path);a.add_argument('--raw-root',type=Path)
+    a=sub.add_parser('prepare');a.add_argument('--run',type=Path,nargs='+',required=True);a.add_argument('--review-mode',choices=['auto'],default='auto')
     a.add_argument('--recorded-collection',action='store_true',help='Validate frozen collection settings and preserve source bindings when joining')
     a.add_argument('--split-file',type=Path);a.add_argument('--output',type=Path)
     a.add_argument('--workers',type=int,default=2,help='Independent Prepared source exports, bounded to 1..4')
@@ -344,7 +345,7 @@ def main(argv=None):
     a.add_argument('--pack',type=Path,required=True);a.add_argument('--output',type=Path,required=True)
     a.add_argument('--select',action='store_true',help='Explicitly publish the verified new Pack to CURRENT')
     args=p.parse_args(argv)
-    if args.command in ('process','prepare') and not 1 <= args.workers <= 4:
+    if args.command in ('build','process','prepare') and not 1 <= args.workers <= 4:
         p.error('--workers must be within 1..4')
     if args.command in ('preview','preview-menu') and not 1 <= args.port <= 65535:
         p.error('--port must be within 1..65535')
@@ -354,9 +355,22 @@ def main(argv=None):
         return 0
     if not args.task: p.error('--task is required for this command')
     w=DatasetWorkflow(args.task,engineering=args.engineering)
-    if args.command=='locations':print(json.dumps({'raw':str(w.source),'output':str(w.output),'config':str(ROOT/'config/curation.json')},ensure_ascii=False,indent=2))
+    if args.command=='locations':print(json.dumps({'raw':str(w.source),'processed':str(w.processed),'output':str(w.output),'config':str(ROOT/'config/curation.json')},ensure_ascii=False,indent=2))
     elif args.command=='list':
         for item in w.catalog(): print(item['path'])
+    elif args.command=='build':
+        print(w.build(source=args.source,config=args.config,workers=args.workers,recorded=args.recorded_collection))
+    elif args.command=='import-recorded':
+        if args.task != 'pick_place_variation' or args.engineering:
+            p.error('import-recorded supports complete human pick_place_variation exports only')
+        from dataset.pick_place_variation.recorded_pack import build as import_recorded
+        from dataset.common.training_pack import verify
+        target = args.output or w.processed / f'processed_import_{stamp()}'
+        import_recorded(args.source_pack, target, source_raw=args.source_raw)
+        checked = verify(target, check_hashes=False)
+        w.select_pack(target)
+        print(json.dumps({'complete':True,'episodes':checked['episodes'],
+            'frames':checked['frames'],'path':str(target.resolve()),'cropping_applied':False},ensure_ascii=False))
     elif args.command=='process':
         options = {'config':args.config, 'fresh':args.fresh, 'workers':args.workers}
         if args.source is not None:
@@ -369,8 +383,7 @@ def main(argv=None):
     elif args.command=='reclip':
         from tasks.artifacts import check_artifact
         check_artifact(args.audit,args.task,args.engineering);print(w.reclip(args.audit,args.config))
-    elif args.command=='review':w.review(args.run,port=args.port)
-    elif args.command=='preview':w.preview(args.run,port=args.port,open_browser=not args.no_browser)
+    elif args.command=='preview':w.preview(args.run,port=args.port,open_browser=not args.no_browser,raw_root=args.raw_root)
     elif args.command=='prepare':
         if args.recorded_collection or len(args.run)>1 or args.split_file is not None:
             from dataset.recorded_collection import prepare_recorded
@@ -387,8 +400,7 @@ def main(argv=None):
         check_training_pack(args.pack,args.task,args.engineering)
         m=repartition_all_train(args.pack,args.output)
         if args.select:
-            write_navigation(w.output/'TRAINING_PACK_CURRENT.json', {'path':args.output.resolve().as_posix(),
-                'reader':'dataset.common.training_pack.read_episode','training_started':False})
+            w.select_pack(args.output)
         print(json.dumps({'complete':True,'episodes':m['episode_count'],'frames':m['frame_count'],
                           'train':len(m['split']['train']),'val':0,'path':str(args.output.resolve())}))
     elif args.command=='verify-pack':

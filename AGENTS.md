@@ -8,7 +8,7 @@
 
 本轮迁移保持遥操作、物理保护、成功判据、Safe Stitch 核心与 ACT 数学实现不变。修改这些行为属于独立实验，先说明影响并获得用户授权。
 
-正式数据位于 `datasets/<task_id>`，正式产物位于 `outputs/<stage>/<task_id>`。工程输入只允许标记 scripted_test，并放在 `.local/checks`；失败工程通路验证不代表真人任务成功。测试不得覆盖原始记录或历史权重。
+原始记录位于 `datasets_raw/<task_id>`，处理后的独立数据集位于 `datasets/<task_id>`，报告与模型位于 `outputs/<stage>/<task_id>`。修改打包、来源读取或观看接口时读 `docs/PORTABLE_DATASET.md`，并验证原始目录不可用时的训练和 rollout。新流程只使用自动裁剪；工程输入标记 scripted_test 并放在 `.local/checks`，失败工程通路验证不代表真人任务成功。测试不得覆盖原始记录或历史权重。
 
 环境通过 `config/environments.json` 管理。采集与物理测试使用 mujoco_repro；数据、训练和推理使用 paperA_train。代码修改后运行相关回归和 `tests/run_regressions.py`；接口变更需验证 `tests/pipeline_smoke.py` 到 Pack、短训练及短 Rollout 链路。
 

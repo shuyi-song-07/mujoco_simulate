@@ -57,7 +57,11 @@ def capture(seconds=10, seed=731001, batch='frozen_v1', task='push_t', place=Fal
                 p=packet(i, modes=(mode,mode))
                 now=time.time()*1000
                 p.update(session=rec.session,control_epoch=rec.control_epoch,sentAt=now,
-                         interaction_modes=[mode],release_intent=[mode=='Z_OPEN'],widths_m=[0.])
+                         interaction_modes=[mode],release_intent=[mode=='Z_OPEN'])
+                if task == 'push_t':
+                    p['widths_m'] = [0.]
+                else:
+                    del p['widths_m']
                 p['delta_task_m']={'left':delta}
                 m=p['telemetry']['recognition_result']['measurement']
                 m['hands']=[h for h in m['hands'] if h.get('bound_side')=='left']

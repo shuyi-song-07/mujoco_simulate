@@ -269,8 +269,10 @@ def check_pack(pack, task_id, *, full_verify=False, act_config=None, dp_config=N
     manifest = checked['manifest']
     require(manifest['task_id'] == task_id, 'Cross-task Pack input rejected')
     engineering = bool(manifest['engineering_only'])
+    from dataset.splits import VERSION as ALL_TRAIN
+    sides = ('train',) if manifest['split'].get('version') == ALL_TRAIN else ('train', 'val')
     act_binding = prepare_pack(pack, checked=checked, image_size=act_config['image_size'])
-    act = {side: SafeStitchDataset(act_binding, split=side) for side in ('train', 'val')}
+    act = {side: SafeStitchDataset(act_binding, split=side) for side in sides}
     readers = list(act.values())
     report = {'task_id': task_id, 'pack_path': str(Path(pack).resolve()),
         'episodes': manifest['episode_count'], 'frames': manifest['frame_count'],
@@ -279,6 +281,7 @@ def check_pack(pack, task_id, *, full_verify=False, act_config=None, dp_config=N
                      'image_size': act_config['image_size'], 'cameras': ['oblique'], 'action_hz': 30},
         'configured_models': {'act': act_config['model'], 'dp': dp_config['model']},
         'counts': act_binding['counts'], 'act': {}, 'dp': {}, 'training_started': bool(updates),
+        'independent_validation_available': bool(manifest['split']['val']),
         'formal_training_started': False, 'task_success_claimed': False}
     output = (ROOT / '.local/checks/training-pack' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')) if output is None else Path(output)
     try:
@@ -298,7 +301,7 @@ def check_pack(pack, task_id, *, full_verify=False, act_config=None, dp_config=N
             require(binding['stats']['fit_split'] == 'train' and
                     binding['stats']['training_keys'] == binding['train_keys'], 'DP normalization leaks split')
             report['dp'][f'H{history}'] = {}
-            for side in ('train', 'val'):
+            for side in sides:
                 dataset = DiffusionDataset(binding, split=side)
                 readers.append(dataset)
                 require(dataset.windows == act[side].windows, 'ACT/DP window order differs')

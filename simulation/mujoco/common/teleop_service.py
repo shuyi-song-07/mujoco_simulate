@@ -132,7 +132,8 @@ class DualArmRecorder:
         self.paper_recording = bool(self.controller.continuous_task and self.config['recording'].get('schema_version') in ('task3-papera-v2', SINGLE.version, PICK.version))
         self.config_hash = hashlib.sha256(json.dumps(self.config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         self.session = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        base = Path(args.dataset_root).resolve() if args.dataset_root else ROOT / "datasets" / self.task.id / self.session
+        from dataset.common.storage import locations
+        base = Path(args.dataset_root).resolve() if args.dataset_root else locations(ROOT)['raw'] / self.task.id / self.session
         self.roots = {"success": base, "failure": base.with_name(base.name + "_failures")}
         if any(path.exists() for path in self.roots.values()):
             raise ValueError("Choose a new dataset root; existing datasets are never overwritten")

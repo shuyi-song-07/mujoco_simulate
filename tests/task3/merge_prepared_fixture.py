@@ -42,6 +42,12 @@ def source_prepared_fixture(root, excluded=()):
                 frozen_config['gesture_control'].update(close_score_min=.6, open_score_min=.5, left_close_score_min=.5)
             metadata_paths = []
             for ep in manifest['episodes']:
+                old_metadata = Path(ep['source_ref']['metadata_path'])
+                # Remove only the synthetic fixture metadata being replaced below.
+                assert old_metadata.resolve().is_relative_to(home.resolve())
+                old_metadata.unlink()
+                ep['source_fingerprints'] = [f for f in ep['source_fingerprints']
+                                            if Path(f['path']) != old_metadata]
                 ep['session'] = f'{label}_{ep["session"]}'
                 ep['key'] = ep['session'] + '/episode_000000'
                 rows = prepared.read_rows(run / ep['index_path'])
@@ -55,7 +61,8 @@ def source_prepared_fixture(root, excluded=()):
                 archive.mkdir(parents=True)
                 metadata = archive / 'episode_metadata.json'
                 prepared.write_json(metadata, {'task_id': task.id, 'task_binding': binding,
-                    'scene_id': binding['scene_id'], 'session': ep['session'], 'config': frozen_config})
+                    'scene_id': binding['scene_id'], 'session': ep['session'], 'config': frozen_config,
+                    'seed':101+len(metadata_paths)+(2 if label=='recorded' else 0), 'outcome':'failure'})
                 ep['source_ref'] = {'key': ep['key'], 'dataset_root': str(dataset.resolve()),
                     'metadata_path': str(metadata.resolve()), 'episode_index': 0, 'session': ep['session']}
                 ep['source_fingerprints'].append({'path': str(metadata.resolve()),

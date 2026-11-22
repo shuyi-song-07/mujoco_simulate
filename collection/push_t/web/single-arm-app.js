@@ -223,7 +223,7 @@ function recognition(data) {
   $('camera-state').textContent=`后台识别 ${Math.round(data.inferenceMs)} ms · 结果年龄 ${Math.round(now-data.capturedAt)} ms`;
   if(connected&&!operation&&!runtime.saving&&!['DONE','FAIL'].includes(runtime.task_state)) {
     let packet;
-    if(next.canSendControl)packet=continuousPacket(next,telemetry(diagnostic));
+    if(next.canSendControl)packet=continuousPacket(next,telemetry(diagnostic),taskId);
     else packet={command:next.hand?.valid?'telemetry':'pause',reason:next.reason,sentAt:Date.now(),telemetry:telemetry(diagnostic)};
     latestInput={...packet,session:runtime.session,control_epoch:runtime.control_epoch};void pump();
   }

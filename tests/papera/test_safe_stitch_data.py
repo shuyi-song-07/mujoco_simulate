@@ -42,8 +42,24 @@ def make_pack(root, task_id='tray_to_platform'):
                 container.mux(packet)
         source.update(end_s=count/30, frame_count=count)
         entry["review_video_sources"] = [dict(source, camera=c) for c in ("top","front","side")]
-        entry["source_fingerprints"] = [{"path": str(media), "size": media.stat().st_size,
-            "mtime_ns": media.stat().st_mtime_ns, "sha256": training_pack.sha256(media)}]
+        if task_id != 'tray_to_platform':
+            from tasks.registry import Task, ROOT
+            from simulation.mujoco.dual_arm.config import config_hash
+            from simulation.mujoco.dual_arm.render_identity import render_identity
+            config = Task(ROOT/f'tasks/{task_id}/task.json').config()
+            schema = schema_for(config)
+            metadata_path = Path(entry['source_ref']['metadata_path'])
+            metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
+            metadata.update(task_id=task_id, task_binding=config['task_binding'], config=config,
+                config_hash=config_hash(config), render_identity=render_identity(config),
+                state_names=schema.state_names, action_names=schema.action_names,
+                action_units=['m','m','m','rad','rad','rad','m']*(len(schema.action_names)//7))
+            prepared.write_json(metadata_path, metadata)
+        # Refresh the changed video and task metadata, preserving all provenance.
+        for fingerprint in entry['source_fingerprints']:
+            path = Path(fingerprint['path'])
+            fingerprint.update(size=path.stat().st_size, mtime_ns=path.stat().st_mtime_ns,
+                               sha256=training_pack.sha256(path))
         rows = cut(observations(count))
         # A real-log-shaped recovery event inside the gap must survive the
         # shared Prepared -> Pack -> ACT/DP route, not just unit certification.

@@ -64,13 +64,31 @@ test('stale/repeated samples and manual pause cannot move the arm',()=>{
   const repeated=tick(e,3700,'ILoveYou');assert.equal(repeated.canSendControl,false);
   e.setPaused(true);let n;for(let t=4050;t<4500;t+=50)n=tick(e,t,'Closed_Fist','right',.5,.4);assert.equal(n.canSendControl,false);assert.deepEqual(n.delta,[0,0,0]);
 });
-test('palm and fist give height-only motion and never an open gripper target',()=>{
+test('Push-T palm and fist give height-only motion with the gripper locked closed',()=>{
   for(const gesture of ['Closed_Fist','Open_Palm']) {
     const e=new SingleInteractionState();bind(e);activate(e);let n;
     for(let t=3700;t<=4000;t+=50)n=tick(e,t,gesture);n=tick(e,4050,gesture,'right',.55,.48);
     assert.deepEqual(n.delta.slice(0,2),[0,0]);assert.ok(n.delta[2]>0);
     const p=continuousPacket(n,{});assert.equal(p.interaction_modes.length,1);assert.deepEqual(p.widths_m,[0]);
     assert.deepEqual(Object.keys(p.delta_task_m),['left']);assert.equal(p.release_intent[0],gesture==='Open_Palm');
+  }
+});
+test('pick/place sends the gesture intent without a fixed width; Push-T sends zero',()=>{
+  const e=new SingleInteractionState();bind(e);
+  const samples=[activate(e)];
+  for(const [start,gesture] of [[3700,'Closed_Fist'],[4050,'Open_Palm'],[4400,'None']]) {
+    let next;
+    for(let t=start;t<=start+300;t+=50)next=tick(e,t,gesture);
+    samples.push(next);
+  }
+  assert.deepEqual(samples.map(n=>n.mode),['XY_HOLD','Z_CLOSE','Z_OPEN','HOLD']);
+  for(const next of samples) {
+    const pick=continuousPacket(next,{},'pick_place_variation');
+    const {widths_m,...push}=continuousPacket(next,{},'push_t');
+    assert.deepEqual(widths_m,[0]);
+    assert.deepEqual(pick,push);
+    assert.deepEqual(pick.interaction_modes,[next.mode]);
+    assert.deepEqual(pick.release_intent,[next.mode==='Z_OPEN']);
   }
 });
 test('DONE while recording enables manual save; never changes recording to practice',()=>{

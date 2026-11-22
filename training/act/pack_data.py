@@ -14,7 +14,6 @@ import av
 import numpy as np
 
 from dataset.common import training_pack
-from dataset.common.sequence_stitching import VERSION as SEQUENCE_VERSION
 from training.act.data import Normalizer, file_sha256, fit_statistics
 
 VERSION = "papera-safe-stitch-act-v1"
@@ -62,6 +61,14 @@ def virtual_runs(arrays, sequence):
         raise ValueError("Pack virtual time differs from its certified 30 Hz clock")
     if not np.allclose(arrays["sequence_time_s"], local / 30, atol=1e-10, rtol=0):
         raise ValueError("Pack local virtual clock differs from the certificate")
+    if sequence.get('version') == training_pack.RECORDED_SEQUENCE:
+        # These legacy episodes have same-row commanded targets and no control
+        # tick log. All frames remain; only episode ends require padding.
+        if (sequence.get('gaps') != [] or not np.array_equal(raw, np.arange(n))
+                or not np.array_equal(local, np.arange(n)) or np.any(seq != 0)
+                or not arrays['action_mask'].astype(bool).all()):
+            raise ValueError('Recorded-row sequence cannot contain gaps or invented seams')
+        return [(0, n)], [], []
     if not np.array_equal(arrays["action_mask"],
                           arrays["next_control_target_mask"] & arrays["causal_target_valid"]):
         raise ValueError("Causal action mask differs from Dataset contract")
@@ -138,14 +145,13 @@ def prepare_pack(pack_path, selected_train_keys=None, chunk_size=30, *, checked=
     if not isinstance(checked, training_pack.VerifiedPack):
         raise ValueError("checked must be the live official verify result")
     manifest = checked["manifest"]
+    training_pack.validate_training_contract(manifest)
     from tasks.data_schema import schema_for
     layout = schema_for(manifest)
-    if (not checked.get("valid") or manifest.get("version") != training_pack.VERSION
-            or manifest.get("sequence_contract") != SEQUENCE_VERSION
+    if (not checked.get("valid")
             or manifest.get("cameras") != list(CAMERAS)
-            or manifest.get("state_dim") != layout.state_dim or manifest.get("action_dim") != layout.action_dim
-            or manifest.get("action_alignment") != training_pack.ALIGNMENT):
-        raise ValueError("A complete current Safe Stitch single-oblique Pack is required")
+            or manifest.get("state_dim") != layout.state_dim or manifest.get("action_dim") != layout.action_dim):
+        raise ValueError("A complete task-compatible single-oblique dataset is required")
     split = copy.deepcopy(manifest["split"])
     train_keys = list(split["train"] if selected_train_keys is None else selected_train_keys)
     if not train_keys or len(set(train_keys)) != len(train_keys) or not set(train_keys) <= set(split["train"]):

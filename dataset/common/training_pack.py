@@ -26,6 +26,9 @@ VERSION = 'papera-single-view-training-pack-v2'
 LEGACY_VERSION = 'papera-single-view-training-pack-v1'
 PREPARED_VERSION = 'papera-prepared-single-view-v2'
 ALIGNMENT = 'next_control_tick_at_raw_observation_anchors'
+RECORDED_VERSION = 'papera-recorded-row-training-pack-v1'
+RECORDED_SEQUENCE = 'raw-contiguous-episode-v1'
+RECORDED_ALIGNMENT = 'recorded-row-commanded-fk-target-v1'
 STAGES = ('free_stationary', 'free_motion', 'contact_hold', 'contact_motion',
           'partial_grasp', 'dual_grasp_hold', 'dual_grasp_motion', 'releasing',
           'terminal_success', 'terminal_failure')
@@ -33,6 +36,21 @@ SOURCE_MANIFEST_FIELDS = ('source_task_bindings', 'source_prepared_manifests',
                           'dataset_collection_compatibility')
 SOURCE_EPISODE_FIELDS = ('source_task_binding', 'source_prepared',
                          'source_prepared_manifest_sha256')
+
+
+def validate_training_contract(manifest):
+    """Two explicit input contracts; recorded rows never acquire tick certificates."""
+    from .sequence_stitching import VERSION as SEQUENCE_VERSION
+    expected = (SEQUENCE_VERSION, ALIGNMENT)
+    if manifest.get('version') == RECORDED_VERSION:
+        if manifest.get('task_id') != 'pick_place_variation' or manifest.get('cropping_applied') is not False:
+            raise ValueError('Recorded-row import must be an untrimmed single-arm pick dataset')
+        expected = (RECORDED_SEQUENCE, RECORDED_ALIGNMENT)
+    elif manifest.get('version') != VERSION:
+        raise ValueError('Unsupported formal training dataset version')
+    if (not manifest.get('complete') or manifest.get('cameras') != ['oblique']
+            or (manifest.get('sequence_contract'), manifest.get('action_alignment')) != expected):
+        raise ValueError('Incompatible image, sequence or action alignment contract')
 
 
 def sha256(path):
@@ -52,7 +70,10 @@ def write_json(path, value):
 
 def within(root, relative):
     root = Path(root).resolve()
-    path = (root/relative).resolve()
+    from .storage import source_id, absolute_source
+    if absolute_source(str(relative)):
+        raise ValueError(f'Package paths must be relative: {relative}')
+    path = (root/source_id(relative)).resolve()
     if root not in path.parents:
         raise ValueError(f'Path escapes data directory: {relative}')
     return path
@@ -60,7 +81,7 @@ def within(root, relative):
 
 def file_record(path, root):
     path = Path(path)
-    return {'path': str(path.relative_to(root)), 'size': path.stat().st_size, 'sha256': sha256(path)}
+    return {'path': path.relative_to(root).as_posix(), 'size': path.stat().st_size, 'sha256': sha256(path)}
 
 
 def verify_files(root, files, *, check_hashes=True):
@@ -219,6 +240,11 @@ def _validate_pack_contract(pack, manifest, *, check_hashes=True):
     if check_hashes and sha256(frozen_path) != manifest['binding']['prepared_manifest_sha256']:
         raise ValueError('Pack frozen Prepared manifest differs from build binding')
     frozen = json.loads(frozen_path.read_text(encoding='utf-8'))
+    if 'storage_contract' in manifest:
+        from .portable_sources import read, VERSION as STORAGE_VERSION
+        if manifest['storage_contract'] != STORAGE_VERSION:
+            raise ValueError('Unsupported processed dataset storage contract')
+        read(pack, manifest)
     _validate_pack_sources(manifest, frozen)
     if manifest['version'] == VERSION:
         _validate_frozen_config(frozen)
@@ -417,8 +443,9 @@ def _prepared_episode(prepared, entry, config):
 
 
 def _source_oblique_hash(entry, source):
-    path = Path(source['path']).resolve()
-    frozen = [f for f in entry['source_fingerprints'] if Path(f['path']).resolve() == path]
+    from .storage import resolve_raw, source_id
+    path = resolve_raw(source['path']).resolve()
+    frozen = [f for f in entry['source_fingerprints'] if source_id(f['path']) == source_id(source['path'])]
     if len(frozen) != 1:
         raise ValueError(f'Source oblique video lacks its frozen audit fingerprint: {path}')
     current = sha256(path)
@@ -448,21 +475,37 @@ def build(prepared, output, *, split_file=None, width=640, height=480, resume=Fa
         'split_source_sha256': sha256(split_file) if split_file else None,
         'config': {'image_width': width, 'image_height': height, 'cameras': ['oblique']},
         'implementation_sha256': {name: sha256(Path(__file__).with_name(name))
-            for name in ('training_pack.py','video_cache.py','sequence_stitching.py',
+            for name in ('training_pack.py','video_cache.py','crop_video.py','portable_sources.py','storage.py','sequence_stitching.py',
                          'curation_rules.py','curation_config.py','event_continuity.py')}}
     binding['implementation_sha256']['tasks/data_schema.py'] = sha256(Path(__file__).resolve().parents[2]/'tasks/data_schema.py')
     if output.exists() and not resume:
         raise FileExistsError(f'Choose a new output directory or use resume: {output}')
     output.mkdir(parents=True,exist_ok=resume)
     if (output/'build.json').exists():
-        if json.loads((output/'build.json').read_text(encoding='utf-8'))['binding'] != binding:
+        build_record = json.loads((output/'build.json').read_text(encoding='utf-8'))
+        if build_record['binding'] != binding:
             raise ValueError('Resume binding changed: Prepared, split, code or image configuration')
     else:
         if any(output.iterdir()):
             raise ValueError('Resume target has no formal build binding')
-        write_json(output/'build.json', {'binding': binding, 'complete': False})
+        build_record = {'binding': binding, 'complete': False}
+        write_json(output/'build.json', build_record)
     if (output/'manifest.json').exists():
         return verify(output)['manifest']
+    from .portable_sources import freeze, read as read_sources, VERSION as STORAGE_VERSION
+    sources_record = build_record.get('sources_file')
+    if sources_record is None:
+        if (output/'sources.json').exists():
+            raise ValueError('Unbound sources.json from an interrupted freeze; choose a new output directory')
+        freeze(manifest, output)
+        sources_record = file_record(output/'sources.json', output)
+        build_record['sources_file'] = sources_record
+        write_json(output/'build.json', build_record)
+    if sources_record.get('path') != 'sources.json':
+        raise ValueError('Invalid frozen sources build binding')
+    # A resumed build preserves the original collection inventory even when
+    # rejected recordings disappear or new recordings arrive after it started.
+    read_sources(output, {**manifest, 'storage_contract': STORAGE_VERSION, 'files': [sources_record]})
     results, errors = [], []
     for entry in entries:
         try:
@@ -482,7 +525,13 @@ def build(prepared, output, *, split_file=None, width=640, height=480, resume=Fa
             arrays_path, rgb_path = directory/'arrays.npz', directory/'rgb_oblique.npy'
             np.savez_compressed(arrays_path,**arrays)
             check = cache_video(source,arrays['raw_frame_index'],rgb_path,width,height)
-            if sha256(source['path']) != source_hash:
+            from .crop_video import render_rgb
+            video_path = directory / 'videos/oblique.mp4'
+            video_check = render_rgb(rgb_path, video_path, source['fps'])
+            sequence_path = directory / 'sequence.json'
+            write_json(sequence_path, diagnostics['virtual_sequence'])
+            from .storage import resolve_raw
+            if sha256(resolve_raw(source['path'])) != source_hash:
                 raise ValueError('Source oblique video changed while caching')
             # Keep all raw rows and causal/auxiliary IDs, including rows removed
             # upstream. This preserves evidence; only arrays/images are kept rows.
@@ -496,12 +545,14 @@ def build(prepared, output, *, split_file=None, width=640, height=480, resume=Fa
                 'source_ref': entry['source_ref'], 'source_fingerprints': entry['source_fingerprints'],
                 'review_video_sources': entry.get('review_video_sources', []),
                 'prepared_arrays_sha256': entry['arrays_sha256'],
-                'arrays_path': str(arrays_path.relative_to(output)),
-                'index_path': str(index_path.relative_to(output)),
-                'diagnostics_path': str(diagnostics_path.relative_to(output)),
-                'image_paths': {'oblique': str(rgb_path.relative_to(output))},
+                'arrays_path': arrays_path.relative_to(output).as_posix(),
+                'index_path': index_path.relative_to(output).as_posix(),
+                'diagnostics_path': diagnostics_path.relative_to(output).as_posix(),
+                'image_paths': {'oblique': rgb_path.relative_to(output).as_posix()},
                 'source_video': dict(source,sha256=source_hash), 'video_check': check,
-                'files': [file_record(p,output) for p in (arrays_path,rgb_path,index_path,diagnostics_path)]}
+                'processed_video': {'path': video_path.relative_to(output).as_posix(), **video_check},
+                'sequence_path': sequence_path.relative_to(output).as_posix(),
+                'files': [file_record(p,output) for p in (arrays_path,rgb_path,index_path,diagnostics_path,video_path,sequence_path)]}
             result.update({name: copy.deepcopy(entry[name]) for name in SOURCE_EPISODE_FIELDS if name in entry})
             write_json(result_path,result); results.append(result)
             print(f'Packed {entry["key"]}: {result["frames"]} original-index-aligned frames',flush=True)
@@ -518,9 +569,10 @@ def build(prepared, output, *, split_file=None, width=640, height=480, resume=Fa
     (output/'prepared.manifest.json').write_bytes((prepared/'manifest.json').read_bytes())
     from tasks.artifacts import fields
     record = {**fields(manifest), 'version': VERSION,'pipeline_stage': 'training_pack','complete': True,
+        'storage_contract': STORAGE_VERSION,
         'sequence_contract': manifest['sequence_contract'], 'curation_config': manifest['config'],
-        'data_ready': True,'training_ready': False, 'training_interface': 'training.papera.pack_data.SafeStitchDataset',
-        'remaining_gate': 'Data contract verified; quality approval and explicit training invocation remain separate. Engineering data is never formal training data.',
+        'data_ready': True,'training_ready': not manifest.get('engineering_only', False), 'training_interface': 'training.papera.pack_data.SafeStitchDataset',
+        'remaining_gate': 'Explicit training invocation. Engineering data is never formal training data.',
         'created_at': datetime.now(timezone.utc).isoformat(),'binding': binding,
         'review_mode': manifest['review_mode'],'human_reviewed': manifest['human_reviewed'],
         'cameras': ['oblique'],'state_dim': state_dim(),'action_dim': action_dim(),
@@ -528,12 +580,12 @@ def build(prepared, output, *, split_file=None, width=640, height=480, resume=Fa
         'data_schema': descriptor(), 'categories': manifest['categories'],'hand_order': manifest['hand_order'],'stages': list(STAGES),
         'episodes': results,'episode_count': len(results),'frame_count': sum(e['frames'] for e in results),
         'frame_filter_applied': False,'normalization_applied': False,
-        'split': split, 'files': [file_record(output/name,output)
-            for name in ('split.json','prepared.manifest.json')],
+        'split': split, 'files': [*[file_record(output/name,output)
+            for name in ('split.json','prepared.manifest.json')], sources_record],
         'time_semantics': 'Original IDs/ticks/epochs/times preserved. Virtual 30Hz adjacency is valid only inside verified train_sequence_id; hard boundaries cannot be crossed.'}
     _verify_contents(output,record)
     write_json(output/'manifest.json',record)
-    write_json(output/'build.json',{'binding': binding,'complete': True})
+    write_json(output/'build.json',{**build_record,'complete': True})
     if (output/'errors.json').exists():
         write_json(output/'errors.json',{'complete': True,'errors': []})
     return record
@@ -561,6 +613,9 @@ def repartition_all_train(pack, output):
 
 def _pack_manifest(pack, *, check_hashes=True):
     manifest = json.loads((pack/'manifest.json').read_text(encoding='utf-8'))
+    if manifest.get('version') == RECORDED_VERSION:
+        validate_training_contract(manifest)
+        return manifest
     if (manifest.get('version') not in (VERSION, LEGACY_VERSION) or not manifest.get('complete')
             or manifest.get('cameras') != ['oblique'] or manifest.get('action_alignment') != ALIGNMENT):
         raise ValueError('Incomplete/incompatible single-view pack')
@@ -578,11 +633,23 @@ def _episode_storage(pack, entry):
 
 def _read_episode(pack,key,manifest,*,verify_files=True,include_evidence=True):
     """Return exact stored arrays and a read-only RGB memmap, never windows."""
+    if manifest.get('version') == RECORDED_VERSION:
+        from dataset.pick_place_variation import recorded_pack
+        return recorded_pack.read_episode(pack, key, manifest, include_evidence=include_evidence)
     pack = Path(pack).resolve()
     entries = [e for e in manifest['episodes'] if e['key'] == key]
     if len(entries) != 1:
         raise ValueError(f'Unknown/duplicate pack episode: {key}')
     entry = entries[0]
+    if manifest.get('storage_contract'):
+        from .storage import source_id
+        required = {source_id(path) for path in (entry['arrays_path'], entry['image_paths']['oblique'], entry['index_path'],
+                    entry['diagnostics_path'], entry['sequence_path'], entry['processed_video']['path'])}
+        paths = [source_id(record['path']) for record in entry['files']]
+        if len(paths) != len(set(paths)) or not required.issubset(paths):
+            raise ValueError('Portable episode files are missing frozen fingerprints')
+        for relative in required:
+            within(pack, relative)
     if verify_files:
         globals()['verify_files'](pack,entry['files'])
     arrays, image = _episode_storage(pack, entry)
@@ -607,6 +674,14 @@ def _read_episode(pack,key,manifest,*,verify_files=True,include_evidence=True):
             raise ValueError(f'Cached array violates original Prepared relation: {name}')
     if saved != diagnostic:
         raise ValueError('Temporal diagnostics disagree with stored frame evidence')
+    if manifest.get('storage_contract'):
+        sequence_path = within(pack, entry['sequence_path'])
+        if json.loads(sequence_path.read_text(encoding='utf-8')) != sequence:
+            raise ValueError('Stored sequence differs from training diagnostics')
+        video = entry['processed_video']
+        if (video['frames'] != len(image) or video['fps'] != entry['source_video']['fps']
+                or (video['height'], video['width']) != image.shape[1:3]):
+            raise ValueError('Processed video metadata differs from training images')
     return {'key': key,'entry': entry,'arrays': arrays,'images': {'oblique': image},
             'diagnostics': diagnostic,'rows': rows}
 
@@ -663,10 +738,17 @@ def read_episode(pack,key,*,verify_files=True,checked=None,include_evidence=True
         return _read_episode(pack,key,manifest,verify_files=False,include_evidence=include_evidence)
     if not include_evidence:
         raise ValueError('Lightweight reading requires a current full verify report')
-    return _read_episode(pack,key,_pack_manifest(pack),verify_files=verify_files)
+    manifest = _pack_manifest(pack)
+    if manifest.get('version') == RECORDED_VERSION:
+        checked = verify(pack, check_hashes=verify_files)
+        return _read_episode(pack,key,checked['manifest'],verify_files=False)
+    return _read_episode(pack,key,manifest,verify_files=verify_files)
 
 
 def _verify_contents(pack,manifest,*,check_hashes=True):
+    if manifest.get('version') == RECORDED_VERSION:
+        from dataset.pick_place_variation import recorded_pack
+        return recorded_pack.verify_contents(pack, manifest, check_hashes=check_hashes)
     verify_files(pack,manifest['files'],check_hashes=check_hashes)
     frozen_prepared=json.loads((pack/'prepared.manifest.json').read_text(encoding='utf-8'))
     if check_hashes:
@@ -735,6 +817,9 @@ def verify(pack, *, check_hashes=True):
     report = VerifiedPack(result)
     report['verification'] = ('full_file_hashes_and_current_task_sources' if check_hashes
         else 'format_file_sizes_frozen_provenance_causal_targets_safe_stitch_no_file_hashes')
+    if manifest.get('version') == RECORDED_VERSION:
+        report['verification'] = ('recorded_row_contract_and_file_hashes' if check_hashes
+            else 'recorded_row_contract_and_file_sizes')
     report._check_hashes = bool(check_hashes)
     report._verified_root = str(pack)
     report._manifest_sha256 = manifest_sha256

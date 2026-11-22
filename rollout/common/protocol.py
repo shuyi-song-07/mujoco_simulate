@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from dataset.common.storage import source_name as source_basename, source_id
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL_VERSION = "papera-rollout-physical-success-v1"
@@ -77,7 +78,7 @@ def verify_oblique_camera(episode, metadata, *, collection_union=None):
     from simulation.mujoco.dual_arm.training_camera import training_camera_metadata
     from simulation.mujoco.dual_arm.render_identity import render_identity
     records = episode_source_records(episode)
-    matches = [row for row in records if Path(row["path"]).name == "oblique_provenance.json"]
+    matches = [row for row in records if source_basename(row["path"]) == "oblique_provenance.json"]
     if matches:
         raise ValueError('Historical derived camera packs belong to the original project')
     else:
@@ -146,11 +147,11 @@ def verify_oblique_camera(episode, metadata, *, collection_union=None):
 
 
 def load_scene_provenance(pack_dir, raw_root=None):
-    """Read/hash-check all source episode metadata, then freeze latest config.
+    """Read frozen source metadata, preferring the self-contained dataset copy.
 
     Full source configs differ in historical human gesture bookkeeping only;
     the physical scene, cameras, controller limits and evaluation must agree.
-    All locally saved/rejected raw episode seeds are excluded from testing.
+    Saved/rejected collection seeds frozen at build time are excluded from testing.
     """
     from simulation.mujoco.dual_arm.config import config_hash, load_config
 
@@ -159,8 +160,14 @@ def load_scene_provenance(pack_dir, raw_root=None):
     manifest = _read(manifest_path)
     if not manifest.get("complete") or not manifest.get("episodes"):
         raise ValueError("Training pack must be complete and nonempty")
+    if manifest.get('version') == 'papera-recorded-row-training-pack-v1':
+        from tasks.pick_place_variation.recorded_source import load_scene_provenance as load_recorded_source
+        return load_recorded_source(pack_dir, manifest, raw_root=raw_root)
     single_view = manifest.get("version") == "papera-single-view-training-pack-v2"
     from dataset.common import training_pack
+    from dataset.common.portable_sources import read as read_portable_sources
+    portable = read_portable_sources(pack_dir, manifest)
+    embedded = {e['key']: e for e in portable['episodes']} if portable else {}
     from tasks.registry import validate_binding
     from tasks.recorded_collection import configuration_equivalence, recorded_collection_scope
     collection_union = None
@@ -175,14 +182,19 @@ def load_scene_provenance(pack_dir, raw_root=None):
     reference = None
     for episode in manifest["episodes"]:
         candidates = [item for item in episode_source_records(episode)
-                      if Path(item["path"]).name == "episode_metadata.json"]
+                      if source_basename(item["path"]) == "episode_metadata.json"]
         if len(candidates) != 1:
             raise ValueError(f"Exactly one frozen episode metadata required: {episode['key']}")
         source = candidates[0]
         path = Path(source["path"])
-        if not path.is_file() or _sha(path) != source["sha256"]:
-            raise ValueError(f"Raw source metadata missing or changed: {path}")
-        metadata = _read(path)
+        if portable:
+            metadata = json.loads(embedded[episode['key']]['metadata_text'].encode('utf-8'))
+            metadata_size = embedded[episode['key']]['size']
+        else:
+            if not path.is_file() or _sha(path) != source["sha256"]:
+                raise ValueError(f"Raw source metadata missing or changed: {path}")
+            metadata = _read(path)
+            metadata_size = path.stat().st_size
         from tasks.data_schema import schema_for, SINGLE, PICK
         layout = schema_for(manifest)
         if single_view:
@@ -212,9 +224,9 @@ def load_scene_provenance(pack_dir, raw_root=None):
             if config != group['frozen_collection_config']:
                 raise ValueError('Raw collection configuration differs from its verified source group')
             evidence = next(item for item in group['metadata_fingerprints']
-                            if Path(item['path']) == path)
+                            if source_id(item['path']) == source_id(source['path']))
             if (evidence['sha256'] != source['sha256']
-                    or evidence['size'] != path.stat().st_size):
+                    or evidence['size'] != metadata_size):
                 raise ValueError('Raw collection metadata differs from its source ledger')
             proof = {'metadata_paths': group['metadata_paths'],
                      'config_differences': group['config_differences'],
@@ -253,21 +265,26 @@ def load_scene_provenance(pack_dir, raw_root=None):
     entries.sort(key=lambda entry: entry["episode"])
     frozen = copy.deepcopy(collection_union['reference_collection_config']
                            if collection_union is not None else entries[-1]["config"])
-    if raw_root is None:
+    if portable:
+        if raw_root is not None:
+            raise ValueError('Portable datasets use their frozen seed inventory; raw_root cannot override it')
+        all_raw = copy.deepcopy(portable['seed_sources'])
+    elif raw_root is None:
         # .../datasets/session/research/episode_snapshots/episode_metadata.json
         if single_view and len(original_roots) != 1:
             raise ValueError("Single-view sources do not share one original dataset root")
         raw_root = next(iter(original_roots)) if single_view else Path(entries[-1]["path"]).parents[3]
-    raw_root = Path(raw_root).resolve()
-    paths = sorted(raw_root.rglob("episode_metadata.json"))
-    all_raw = []
-    for path in paths:
-        metadata = _read(path)
-        seed = metadata.get("seed")
-        if type(seed) is not int or seed < 0:
-            raise ValueError(f"Raw episode has invalid/missing seed: {path}")
-        all_raw.append({"path": str(path), "sha256": _sha(path), "seed": seed,
-                        "outcome": metadata.get("outcome")})
+    if not portable:
+        raw_root = Path(raw_root).resolve()
+        paths = sorted(raw_root.rglob("episode_metadata.json"))
+        all_raw = []
+        for path in paths:
+            metadata = _read(path)
+            seed = metadata.get("seed")
+            if type(seed) is not int or seed < 0:
+                raise ValueError(f"Raw episode has invalid/missing seed: {path}")
+            all_raw.append({"path": str(path), "sha256": _sha(path), "seed": seed,
+                            "outcome": metadata.get("outcome")})
     if not set(item["seed"] for item in entries).issubset(item["seed"] for item in all_raw):
         raise ValueError("Raw root does not contain all training-source seeds")
     xyz = np.asarray([sample["object_position"] for sample in samples])
@@ -279,7 +296,8 @@ def load_scene_provenance(pack_dir, raw_root=None):
             "sources": [{key: value for key, value in entry.items() if key != "config"} for entry in entries],
             "training_cameras": ["oblique"] if single_view else ["top", "front", "side"],
             "oblique_render_sources": cameras,
-            "raw_root": str(raw_root), "raw_seed_sources": all_raw,
+            "raw_root": None if portable else str(raw_root), "raw_seed_sources": all_raw,
+            "metadata_source": 'pack/sources.json' if portable else 'raw',
             "demonstration_seeds": sorted(set(item["seed"] for item in all_raw)),
             "observed_pose_ranges": {"object_position_min_m": xyz.min(0).tolist(),
                                      "object_position_max_m": xyz.max(0).tolist(),

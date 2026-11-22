@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from .storage import source_id, absolute_source, resolve_raw
 
 from dataset.task3.curation_config import effective_config, validate_config
 from tasks.recorded_collection import (ALLOWED_CONFIG_PATHS, SOURCE, EQUIVALENCE_FIELD,
@@ -136,7 +137,7 @@ def validate_manifest(manifest):
         if (not isinstance(fingerprints, list) or not fingerprints
                 or len({f.get('path') for f in fingerprints}) != len(fingerprints)
                 or set(group.get('metadata_paths', [])) != {f.get('path') for f in fingerprints}
-                or any(not isinstance(f.get('path'), str) or not Path(f['path']).is_absolute()
+                or any(not isinstance(f.get('path'), str) or not absolute_source(f['path'])
                        or not isinstance(f.get('sha256'), str) or len(f['sha256']) != 64
                        or type(f.get('size')) is not int or f['size'] <= 0 for f in fingerprints)):
             raise ValueError('Collection metadata evidence is missing or malformed')
@@ -152,7 +153,7 @@ def validate_manifest(manifest):
     mathematics = _curation_math(config)
     for source in sources:
         path = source.get('path')
-        if not isinstance(path, str) or not Path(path).is_absolute() or path in source_by_path:
+        if not isinstance(path, str) or not absolute_source(path) or path in source_by_path:
             raise ValueError('Source Prepared paths must be unique absolute paths')
         if not isinstance(source.get('manifest_sha256'), str) or len(source['manifest_sha256']) != 64:
             raise ValueError('Missing source Prepared manifest fingerprint')
@@ -194,10 +195,10 @@ def validate_manifest(manifest):
                 or episode.get('source_prepared_manifest_sha256') != source['manifest_sha256']):
             raise ValueError('Episode source Prepared/task binding association differs')
         group = group_by_binding[_digest(source['task_binding'])]
-        metadata = str(Path((episode.get('source_ref') or {}).get('metadata_path', '')).resolve())
+        metadata = source_id((episode.get('source_ref') or {}).get('metadata_path', ''))
         frozen_fingerprints = [f for f in episode.get('source_fingerprints', [])
-                               if str(Path(f['path']).resolve()) == metadata]
-        declared = next((f for f in group['metadata_fingerprints'] if f['path'] == metadata), None)
+                               if source_id(f['path']) == metadata]
+        declared = next((f for f in group['metadata_fingerprints'] if source_id(f['path']) == metadata), None)
         if (declared is None or len(frozen_fingerprints) != 1
                 or any(declared[k] != frozen_fingerprints[0].get(k) for k in ('sha256', 'size'))):
             raise ValueError('Episode metadata is absent from its verified collection evidence')
@@ -208,14 +209,14 @@ def validate_manifest(manifest):
         if sessions.setdefault(episode['session'], binding_id) != binding_id:
             raise ValueError('A collection session mixes source task bindings')
     for source in sources:
-        paths = {str(Path(episode['source_ref']['metadata_path']).resolve()) for episode in episodes
+        paths = {source_id(episode['source_ref']['metadata_path']) for episode in episodes
                  if episode['source_prepared'] == source['path']}
-        if set(source.get('metadata_paths', [])) != paths:
+        if {source_id(p) for p in source.get('metadata_paths', [])} != paths:
             raise ValueError('Source Prepared metadata membership differs from its episodes')
     for group in groups:
-        paths = {str(Path(episode['source_ref']['metadata_path']).resolve()) for episode in episodes
+        paths = {source_id(episode['source_ref']['metadata_path']) for episode in episodes
                  if episode['source_task_binding'] == group['source_task_binding']}
-        if set(group['metadata_paths']) != paths:
+        if {source_id(p) for p in group['metadata_paths']} != paths:
             raise ValueError('Collection metadata membership differs from its episodes')
     split = proof.get('split')
     if split is not None:
@@ -232,18 +233,20 @@ def validate_manifest(manifest):
 
 def _metadata_evidence(entry, binding):
     ref = entry.get('source_ref') or {}
-    path = Path(ref.get('metadata_path', '')).resolve()
-    dataset = Path(ref.get('dataset_root', '')).resolve()
+    path = resolve_raw(ref.get('metadata_path', '')).resolve()
+    dataset = resolve_raw(ref.get('dataset_root', '')).resolve()
     index = ref.get('episode_index')
     if (type(index) is not int or index < 0 or ref.get('key') != entry['key']
             or entry['key'] != f'{dataset.name}/episode_{index:06d}'
             or path != dataset / f'research/episode_{index:06d}_snapshots/episode_metadata.json'):
         raise ValueError('Prepared episode source reference is missing or mismatched')
-    matches = [f for f in entry.get('source_fingerprints', []) if Path(f['path']).resolve() == path]
+    matches = [f for f in entry.get('source_fingerprints', [])
+               if source_id(f['path']) == source_id(ref.get('metadata_path', ''))]
     if len(matches) != 1:
         raise ValueError('Original metadata lacks its frozen source fingerprint')
     payload = path.read_bytes()
-    fingerprint = {'path': str(path), 'sha256': hashlib.sha256(payload).hexdigest(), 'size': len(payload)}
+    # The ledger keeps the original identifier even after local Raw migration.
+    fingerprint = {'path': matches[0]['path'], 'sha256': hashlib.sha256(payload).hexdigest(), 'size': len(payload)}
     if any(fingerprint[k] != matches[0].get(k) for k in ('sha256', 'size')):
         raise ValueError('Original episode metadata changed since Prepared audit')
     metadata = json.loads(payload.decode('utf-8'))

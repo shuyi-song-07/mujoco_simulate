@@ -8,7 +8,7 @@ flowchart LR
   T[Task Manifest / 场景工厂] --> C[Collection 手势采集]
   C --> R[按任务保存 Raw]
   R --> A[Audit → Curation / Safe Stitch]
-  A --> P[人工审核或 auto → Prepared]
+  A --> P[自动裁剪 → Prepared]
   P --> K[Training Pack / verify]
   K --> M[ACT Baseline / Gesture]
   K --> D[Diffusion Policy Baseline / Gesture]
@@ -44,21 +44,22 @@ ready 表示现有实现可加载，不表示新任务的真人采集质量或�
 | `collection/` | 唯一采集菜单/启动入口；网页与 MediaPipe；调用共享 Recorder |
 | `tasks/` | 动态注册、场景参数、任务钩子与来源绑定 |
 | `simulation/mujoco/` | 共享 IK、双臂控制、接触保护、Recorder、XML/mesh |
-| `dataset/` | 唯一数据管理入口；既有裁剪、Safe Stitch、审核、Prepared、Pack |
+| `dataset/` | 自动裁剪、Safe Stitch、Prepared、独立数据集与本地观看页面 |
 | `training/act/` | 固定官方 ACT、正式单相机读取、训练/恢复与分析 |
 | `training/diffusion/` | 单相机 Diffusion Policy、合法历史/未来窗口、训练与恢复 |
 | `rollout/` | 唯一模型检查、预览、固定初态批量评估入口 |
 | `config/` | 环境、采集基础、裁剪、训练和评估配置 |
 | `assets/models/` | ResNet18 初始预训练资源；不是历史实验权重 |
-| `datasets/<task_id>/` | 新采集原件；不自动覆盖 |
-| `outputs/{dataset,training,rollout}/<task_id>/` | 按阶段、任务隔离的正式产物 |
+| `datasets_raw/<task_id>/` | 新采集原件；保留完整记录 |
+| `datasets/<task_id>/` | 处理后的完整版本，包含裁剪视频和独立训练/rollout所需来源 |
+| `outputs/{dataset,training,rollout}/<task_id>/` | 按阶段、任务隔离的处理报告、中间产物及训练/评估结果 |
 | `logs/<task_id>/` | 采集服务与研究诊断 |
 | `tests/` | 当前控制、Dataset、ACT/DP、Rollout回归；`run_regressions.py`为日常入口，上游ACT源码对照可选 |
 | `.local/checks/` | 工程测试原件、短训模型、报告；不混入正式数据 |
 
-本工程没有导入旧 datasets、outputs 或旧 Git 历史。迁移来源及逐文件对照见 [迁移验收](docs/MIGRATION.md)。
+自动生成与本地观看见 [独立数据集说明](docs/PORTABLE_DATASET.md)。新流程取消人工审核；已有原件、Pack 和实验权重保持原状，不自动迁移。工程最初拆分的来源及逐文件对照见 [迁移验收](docs/MIGRATION.md)。
 
-维护检查与分享：日常运行 `& $train tests/run_regressions.py`；正式数据接口用 `& $train -m tests.check_training_pack --task $task --pack $pack`，默认只读、不启动正式训练。可选上游源码对照及采集专项检查见[工程检查](docs/RUN_PIPELINE.md#7-可重复的工程检查不用于论文结果)。临时复现数据、下载权重及结果位于已忽略的`.local/`，不应上传GitHub；正式`datasets/outputs/logs`也已忽略。本文链接的本地报告、导航和权重随相应实验产物保存在这些目录中。队友先在`config/environments.json`修改两个Python和Node路径，再运行`scripts/configure_vscode.py`生成本机快捷配置。单臂和双臂可对齐模型方法与实验协议，但State/Action维度及任务成功条件需各自声明，不能互用Pack或Checkpoint。
+维护检查与分享：日常运行 `& $train tests/run_regressions.py`；正式数据接口用 `& $train -m tests.check_training_pack --task $task --pack $pack`，默认只读、不启动正式训练。可选上游源码对照及采集专项检查见[工程检查](docs/RUN_PIPELINE.md#7-可重复的工程检查不用于论文结果)。临时复现数据、下载权重及结果位于已忽略的`.local/`，不应上传GitHub；正式`datasets_raw/datasets/outputs/logs`也已忽略。本文链接的本地报告、导航和权重随相应实验产物保存在这些目录中。队友先在`config/environments.json`修改两个Python和Node路径，再运行`scripts/configure_vscode.py`生成本机快捷配置。单臂和双臂可对齐模型方法与实验协议，但State/Action维度及任务成功条件需各自声明，不能互用Pack或Checkpoint。
 
 ## 环境与最短启动
 
@@ -77,15 +78,17 @@ $train = $envs.training_python
 
 采集策略保持迁移前最新的 `palm_fist_level_v2`：100 ms 确认；ILoveYou 控制 XY 并保持爪宽，张掌控制 Z 并匀速打开，握拳控制 Z 并匀速闭合；左右独立。绑定、暂停、丢手恢复和物理保护沿用原实现。
 
-当前网页展示 top/front/oblique 三路（一主画面+两辅助，可切换主视图）；保留自动模式XY看top、Z看front，也可手动选择oblique。当前页面的斜视（side）统一命名为 oblique，oblique 是唯一录制与模型输入视角，top/front 只辅助观察、不录制。完整物理快照、状态、动作和手势日志继续保留。保存视角参数在 `config/recording.json`，新单视角和历史多视角均可审核及构建 Pack，详见全流程命令表第1～2节。
+当前网页展示 top/front/oblique 三路（一主画面+两辅助，可切换主视图）；保留自动模式XY看top、Z看front，也可手动选择oblique。当前页面的斜视（side）统一命名为 oblique，oblique 是唯一录制与模型输入视角，top/front 只辅助观察、不录制。完整物理快照、状态、动作和手势日志继续保留。保存视角参数在 `config/recording.json`，新单视角和兼容的历史多视角均可自动处理及构建 Pack，详见全流程命令表第1～2节。
 
 体验高台任务：双击启动器后输入 **`tray_to_platform`**，或运行 `& $collect -m collection start --task tray_to_platform --seed 0 --operator-id operator01`。当前 `tasks/tray_to_platform/scene.json` 的平台高度为0.03 m，加上0.35 m桌面，台顶为0.38 m；搬运时托盘底部需要高于台顶并留出间隙。几何、参数与物理验收见 [全流程命令第7.1节](docs/RUN_PIPELINE.md#71-高侧壁托盘到高台tray_to_platform)，学习模型结果见[第6.4节](docs/RUN_PIPELINE.md#64-四组模型的固定对照与结果查看)。脚本物理验收与学习模型自主成功率分别记录。
 
 当前正式协议为 **全量合格示范训练 + 固定预算 + 完成后的Last + 50次独立随机Rollout**。ACT/ACT Gesture固定60,000步，DP/DP Gesture固定100,000步；batch16、FP32、K30，单oblique 640×480。ACT H1、DP H2；ACT推理使用K30时间集成，每个30Hz观察重新预测，系数0.01；DP仍执行前8步，不启用realtime，CUDA推理、60秒仿真上限。新协议不留验证集，不按Loss或闭环成绩选权重，DP用Last中的EMA。
 
-ACT继续使用固定官方ResNet18/Transformer/CVAE、L1+KL10、AdamW固定1e-5。DP继续使用固定官方U-Net/VisualCore、DDPM100、EMA、AdamW1e-4及500步warmup后cosine。数据标签、Safe Stitch、模型数学和物理判据不变。已有Pack需用`all-train`生成独立的新版本，原始数据和旧Pack不覆盖。完整命令见[当前训练协议](docs/RUN_PIPELINE.md#4-当前正式实验全部示范固定预算last)。
+ACT继续使用固定官方ResNet18/Transformer/CVAE、L1+KL10、AdamW固定1e-5。DP继续使用固定官方U-Net/VisualCore、DDPM100、EMA、AdamW1e-4及500步warmup后cosine。数据标签、Safe Stitch、模型数学和物理判据不变。已有Pack改变训练划分时用`all-train`生成新版本；旧包若尚未内嵌完整来源，需要从原件重新`build`才能获得可独立使用的数据集。原始数据和旧Pack不覆盖。完整命令见[当前训练协议](docs/RUN_PIPELINE.md#4-当前正式实验全部示范固定预算last)。
 
 新DP checkpoint为 `papera-diffusion-official-checkpoint-v2`。ACT和DP旧本地变体的权重、曲线和视频原样保留，但不能加载到新结构或接着续训；重新训练使用原来的统一入口，不维护第二套正式旧模型。Dataset裁剪、遥操作和任务成功条件保持不变。
+
+下列历史实验保留当时的路径、划分、审核标记和结果；这些标记不作为当前自动数据流程的审批条件。当前正式数据入口以[独立数据集说明](docs/PORTABLE_DATASET.md)为准。
 
 历史探索 ACT Baseline（2026-11-06，非本轮全量Last协议）：从40k继续至60k，保持同一Pack、split、归一化及官方网络/Loss/AdamW参数。独立20个验证初态选出 **50k保留权重 + chunk30**（17/20），随后冻结，在另外50个初态获得 **38/50（76%）**；7次超时、5次接触丢失，无基础设施错误，50路单oblique视频完整解码，CUDA推理与OpenGL均为RTX5090。47/50完成真实双抓和抬升。95% Wilson区间62.6%～85.7%，只反映这个训练seed的初态抽样不确定性；这是既有物理保护执行器下的成绩，未完成多训练seed或跨操作者质量对照。
 
@@ -93,7 +96,7 @@ ACT继续使用固定官方ResNet18/Transformer/CVAE、L1+KL10、AdamW固定1e-5
 
 同一20例验证中，40k→50k使chunk30成功数5→17，逐帧集成4→12；没有改数据、模型数学或成功判据。因此当前直接证据支持训练预算、权重选型及执行方式共同影响表现，不能把旧4%直接归因于裁剪。旧90%实际部署的是旧本地结构40k权重（后来训练至60k），其网络与优化配置不同，且使用另一批初态，不是本轮受控对照。可选1e-4诊断在16k停止并独立标记，没有完成同预算学习率比较，也未参与选型。
 
-此前官方核心ACT40k按离线误差选择35k best得到2/50（4%）；DP40k的17k best得到8/50（16%），原结果保留在[此前实验清单](outputs/campaigns/tray_to_platform/official_baselines_20261105_235943/plan.json)。这些是历史成绩；历史DP结果以当时独立选型后的50例为准，不能与历史16%直接作单变量因果比较。仍共用64条示范及49/15整会话划分，数据人工质量审核提示保持不变。
+此前官方核心ACT40k按离线误差选择35k best得到2/50（4%）；DP40k的17k best得到8/50（16%），原结果保留在[此前实验清单](outputs/campaigns/tray_to_platform/official_baselines_20261105_235943/plan.json)。这些是历史成绩；历史DP结果以当时独立选型后的50例为准，不能与历史16%直接作单变量因果比较。当时共用64条示范及49/15整会话划分，旧包中的人工质量审核提示保留原含义。
 
 历史探索 DP Baseline（非本轮全量Last协议）：从头60k官方余弦训练；独立20初态选中 **40000步EMA＋DDPM100/A30**（15/20），冻结后与ACT配对的50例为 **20/50（40%）**。全部失败保留，CUDA、60秒仿真上限及物理成功判据不变。[完整报告](outputs/campaigns/tray_to_platform/dp_baseline_finalization_20261106_205752/REPORT.html)、[准确模型导航](outputs/DP_BASELINE_CURRENT.json)、[手动命令](docs/RUN_PIPELINE.md#65-历史-dp-baseline配置与使用)。官方PushT参照各训练25,368步、各自last EMA评估50例，PushT `mean_score`（各回合最高归一化奖励的平均）为官方/本地0.8222 / 0.8222；它是同预算核心对照，不是完整论文训练预算或Panda训练主程序的替代验收。仅一个训练seed，结果包含既有物理保护执行器，不能据此单独证明数据优于其他采集方式。
 
@@ -101,9 +104,9 @@ ACT继续使用固定官方ResNet18/Transformer/CVAE、L1+KL10、AdamW固定1e-5
 
 历史结果（2026-11-04，ACT和DP均为旧本地变体）：四组各50次、同初态、60秒仿真上限、CUDA推理评估，ACT Baseline **45/50（90%）**，ACT + Gesture **40/50（80%）**，DP Baseline **17/50（34%）**，DP + Gesture **3/50（6%）**。该轮手势辅助设计未带来收益；只有一个训练seed，不作普遍优劣结论。实际部署权重分别为40k、40k、40k EMA、18k EMA；ACT的60k预算与选中的40k权重分别保留。这些不是新官方核心的成绩。历史模型、视频和曲线入口：[结果索引](outputs/rollout/tray_to_platform/comparison_20261104/manifest.json)。
 
-2026-11-03 的托盘候选已按用户决定排除8条，冻结64条、60,035帧，以及49条训练/15条验证的整会话划分。`SELECTION_CURRENT.json` 导航选样；`PREPARED_CURRENT.json` 导航正式导出；`TRAINING_PACK_CURRENT.json` 导航模型实际输入。它们都位于 `outputs/dataset/tray_to_platform/`，选样清单本身不是Training Pack。多个采集来源由同一个 `prepare --run <多个Curation> --recorded-collection` 入口联合，保留每条原采集绑定；ACT/DP继续读取同一个正式Pack，不维护第二套Reader。排除范围、命令及边界见全流程命令第2～4节。
+历史记录：2026-11-03 的托盘候选已按用户决定排除8条，冻结64条、60,035帧，以及49条训练/15条验证的整会话划分。`SELECTION_CURRENT.json` 导航选样；`PREPARED_CURRENT.json` 导航正式导出；`TRAINING_PACK_CURRENT.json` 导航模型实际输入。它们都位于 `outputs/dataset/tray_to_platform/`，选样清单本身不是Training Pack。多个采集来源由同一个 `prepare --run <多个Curation> --recorded-collection` 入口联合，保留每条原采集绑定；ACT/DP继续读取同一个正式Pack，不维护第二套Reader。排除范围、命令及边界见全流程命令第2～4节。
 
-该联合Pack已实际完成：`outputs/dataset/tray_to_platform/training_packs/auto_20261103_213247_870817`，`complete=true`、`data_ready=true`。它采用自动裁剪，未冒充全量人工质量批准；`training_ready=false` 保留这项质量审核提示，现有探索性Baseline入口允许显式选用auto Pack。2026-11-04的旧本地模型四组实验与本轮官方核心Baseline分别保留；新的训练仍需显式启动。
+该历史联合Pack已实际完成：`outputs/dataset/tray_to_platform/training_packs/auto_20261103_213247_870817`，`complete=true`、`data_ready=true`。它采用自动裁剪，未冒充全量人工质量批准；`training_ready=false` 保留这项质量审核提示，当时的探索性Baseline入口允许显式选用auto Pack；此旧包标记不适用于新自动处理版本。2026-11-04的旧本地模型四组实验与本轮官方核心Baseline分别保留；新的训练仍需显式启动。
 
 同伴数据须由本工程的同任务、相同物理场景/模型相机和S16/A14契约采集，并提供完整会话（data、meta、episode_videos、research及物理快照）。不依赖操作者姓名或固定会话编号；已支持的手势置信度门槛差异会按冻结记录解释。只有MP4、缺日志的合并Parquet、不同机器人/任务/相机不能自动冒充同一数据契约。接收外部完整目录可用 `process --source <目录> --recorded-collection`，无需修改源码中的路径。
 

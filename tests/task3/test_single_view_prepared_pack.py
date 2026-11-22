@@ -12,7 +12,6 @@ import numpy as np
 
 from dataset.task3 import prepare_paper_dataset as prepared
 from dataset.task3.curation_rules import load_config, effective_config
-from dataset.task3.review_server import review_binding
 
 
 def video(path, count=8):
@@ -68,6 +67,13 @@ def fixture(root):
     run = root/'curation'; run.mkdir()
     raw = root/'raw'; raw.mkdir()
     cfg = load_config()
+    from tasks.registry import Task, ROOT
+    from tasks.data_schema import schema_for
+    from simulation.mujoco.dual_arm.config import config_hash
+    from simulation.mujoco.dual_arm.render_identity import render_identity
+    task = Task(ROOT/'tasks/tray_to_platform/task.json')
+    config = task.config()
+    schema = schema_for(config)
     episodes = []
     for number, session in enumerate(('train_session', 'val_session')):
         key = f'data_{session}/episode_000000'
@@ -77,15 +83,26 @@ def fixture(root):
         media = raw/f'camera_{number}.mp4'; video(media)
         source = {'camera': 'oblique', 'path': str(media), 'fps': 30, 'start_s': 0,
                   'end_s': 8/30, 'frame_count': 8}
+        dataset = raw/session
+        metadata = dataset/'research/episode_000000_snapshots/episode_metadata.json'
+        metadata.parent.mkdir(parents=True)
+        prepared.write_json(metadata, {'task_id':task.id, 'task_binding':config['task_binding'],
+            'config':config, 'config_hash':config_hash(config), 'render_identity':render_identity(config),
+            'state_names':schema.state_names, 'action_names':schema.action_names,
+            'action_units':['m','m','m','rad','rad','rad','m']*2, 'seed':101+number,
+            'outcome':'failure', 'input_kind':'scripted_test'})
         episodes.append({'key': key, 'session': session, 'structural_pass': True,
             'structural_data_pass': True, 'video_verified': True, 'source_fingerprints': [{
                 'path': str(media), 'size': media.stat().st_size, 'mtime_ns': media.stat().st_mtime_ns,
                 'sha256': hashlib.sha256(media.read_bytes()).hexdigest()}],
-            'source_ref': {'key': key}, 'video_sources': [source],
+            'source_ref': {'key': key, 'dataset_root':str(dataset), 'metadata_path':str(metadata)}, 'video_sources': [source],
             'review_video_sources': [dict(source, camera=c) for c in ('top','front','side')],
             'index_path': str(path.relative_to(run)),
             'index_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'metrics': {'raw_frames': 8}})
+        episodes[-1]['source_fingerprints'].append({'path':str(metadata),
+            'sha256':hashlib.sha256(metadata.read_bytes()).hexdigest(),
+            'size':metadata.stat().st_size, 'mtime_ns':metadata.stat().st_mtime_ns})
     manifest = {'version': prepared.VERSION, 'pipeline_stage': 'curation',
         'selection_policy': prepared.POLICY, 'source_root': str(raw), 'episodes': episodes,
         'config': cfg, 'config_sha256': prepared.digest(cfg),
@@ -111,7 +128,7 @@ class SingleViewPreparedPackTests(unittest.TestCase):
     def review(self, first):
         prepared.write_json(self.run/'reviews.json', {
             'version': 'papera-curation-review-v1', 'revision': 1,
-            'binding': review_binding(self.manifest, self.run/'manifest.json'),
+            'binding': {'obsolete':'ignored by automatic processing'},
             'episodes': {self.manifest['episodes'][0]['key']: first}})
 
     def test_auto_exports_without_faking_review_and_never_recuts_pack(self):
@@ -121,7 +138,7 @@ class SingleViewPreparedPackTests(unittest.TestCase):
         self.assertEqual(result['review_mode'], 'auto')
         self.assertFalse(result['human_reviewed'])
         self.assertEqual([e['kept_frames'] for e in result['episodes']], [6, 6])
-        self.assertEqual(result['episodes'][0]['review_status'], 'unreviewed')
+        self.assertEqual(result['episodes'][0]['review_status'], 'automatic')
         self.assertEqual([v['camera'] for v in result['episodes'][0]['video_sources']], ['oblique'])
         pack = self.root/'pack'
         report = build(output, pack, split_file=self.split, width=64, height=48)
@@ -135,32 +152,32 @@ class SingleViewPreparedPackTests(unittest.TestCase):
         self.assertEqual(len(example['diagnostics']['contiguous_runs']), 2)
         self.assertGreater(example['arrays']['original_time_s'][3]-example['arrays']['original_time_s'][2], 1/30)
 
-    def test_pending_manual_exclude_survives_auto_but_pending_keep_cannot_restore(self):
+    def test_pending_manual_excludes_and_keeps_are_ignored(self):
         self.review({'quality': 'pending', 'notes': '', 'exclude_intervals': [[1,2]],
                      'keep_intervals': [[3,4]]})
         result = prepared.prepare(self.run, self.root/'p', review_mode='auto')
         with np.load(self.root/'p'/result['episodes'][0]['arrays_path']) as a:
-            np.testing.assert_array_equal(a['raw_frame_index'], [0,2,5,6,7])
+            np.testing.assert_array_equal(a['raw_frame_index'], [0,1,2,5,6,7])
 
-    def test_reviewed_requires_AB_and_auto_respects_C(self):
-        with self.assertRaisesRegex(ValueError, 'No A/B'):
+    def test_reviewed_mode_is_retired_and_old_C_is_ignored(self):
+        with self.assertRaisesRegex(ValueError, 'Manual review is retired'):
             prepared.prepare(self.run, self.root/'blocked', review_mode='reviewed')
         self.review({'quality': 'C', 'reviewer': 'synthetic', 'watched_full': True,
             'reviewed_at': '2026-10-21T00:00:00+00:00', 'notes': 'synthetic rejection',
             'exclude_intervals': [], 'keep_intervals': []})
         result = prepared.prepare(self.run, self.root/'auto', review_mode='auto')
-        self.assertEqual(len(result['episodes']), 1)
-        self.assertEqual(result['selection'][0]['reason'], 'human_excluded_quality')
+        self.assertEqual(len(result['episodes']), 2)
+        self.assertIsNone(result['selection'][0]['reason'])
 
-    def test_reviewed_AB_applies_manual_keep_with_real_review_status(self):
+    def test_old_AB_cannot_change_automatic_frames(self):
         self.review({'quality': 'B', 'reviewer': 'synthetic-only', 'watched_full': True,
             'reviewed_at': '2026-10-21T00:00:00+00:00', 'notes': 'synthetic label',
             'exclude_intervals': [[1,2]], 'keep_intervals': [[3,4]]})
-        result = prepared.prepare(self.run,self.root/'p',review_mode='reviewed')
-        self.assertEqual(len(result['episodes']),1)
-        self.assertTrue(result['human_reviewed'])
+        result = prepared.prepare(self.run,self.root/'p',review_mode='auto')
+        self.assertEqual(len(result['episodes']),2)
+        self.assertFalse(result['human_reviewed'])
         with np.load(self.root/'p'/result['episodes'][0]['arrays_path']) as a:
-            np.testing.assert_array_equal(a['raw_frame_index'],[0,2,3,5,6,7])
+            np.testing.assert_array_equal(a['raw_frame_index'],[0,1,2,5,6,7])
 
     def test_auto_skips_explicit_exclusion_and_structurally_invalid(self):
         ep = self.manifest['episodes'][0]
@@ -206,11 +223,11 @@ class SingleViewPreparedPackTests(unittest.TestCase):
             self.assertEqual(decoder.call_count,1)
         self.assertEqual(result['frame_count'],12)
 
-    def test_auto_honors_whole_episode_manual_exclusion(self):
+    def test_auto_ignores_whole_episode_manual_exclusion(self):
         self.review({'quality': 'pending','notes': '', 'exclude_intervals': [[0,8]],'keep_intervals': []})
         result = prepared.prepare(self.run,self.root/'p',review_mode='auto')
-        self.assertEqual(len(result['episodes']),1)
-        self.assertEqual(result['selection'][0]['reason'],'no_frames_after_manual_exclusion')
+        self.assertEqual(len(result['episodes']),2)
+        self.assertIsNone(result['selection'][0]['reason'])
 
     def test_auxiliary_classes_geometry_and_confidence_stay_frame_aligned(self):
         from dataset.task3.training_pack import build, read_episode

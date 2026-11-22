@@ -19,7 +19,8 @@ class DatasetNavigationTests(unittest.TestCase):
         self.root = Path(self.temp.name) / '轻量化数据采集' / 'paperA 空格[测试]'
         self.root.mkdir(parents=True)
         self.workflow = DatasetWorkflow.__new__(DatasetWorkflow)
-        self.workflow.source = self.root / 'datasets' / 'tray_to_platform'
+        self.workflow.source = self.root / 'datasets_raw' / 'tray_to_platform'
+        self.workflow.processed = self.root / 'datasets' / 'tray_to_platform'
         self.workflow.output = self.root / 'outputs' / 'dataset' / 'tray_to_platform'
         self.workflow.output.mkdir(parents=True)
         self.workflow.task = SimpleNamespace(id='tray_to_platform')
@@ -105,40 +106,55 @@ class DatasetNavigationTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertFalse(list(self.workflow.output.glob('*.partial')))
 
-    def test_frozen_preview_validates_task_and_index_without_reselecting_current(self):
+    def preview_fixture(self, *, engineering=True):
         import hashlib
-        from dataset.manage_dataset import POLICY, pipeline
-        run = self.root/'历史裁剪'
-        run.mkdir()
-        index = run/'frames.jsonl'
-        index.write_text('{}\n', encoding='utf-8')
-        manifest = {'task_id':self.workflow.task.id, 'task_binding':{'task_id':self.workflow.task.id, 'old':True},
-            'engineering_only':True, 'version':pipeline.VERSION, 'pipeline_stage':'curation',
-            'selection_policy':POLICY, 'episodes':[{'index_path':'frames.jsonl',
-                'index_sha256':hashlib.sha256(index.read_bytes()).hexdigest()}]}
-        path=run/'manifest.json'
+        run = self.workflow.processed/'处理版本'
+        run.mkdir(parents=True)
+        manifest = {'task_id': self.workflow.task.id, 'engineering_only': engineering,
+                    'complete': True, 'storage_contract': 'papera-portable-dataset-v1'}
+        path = run/'manifest.json'
         path.write_text(json.dumps(manifest), encoding='utf-8')
-        pointer=self.workflow.output/'CURATION_CURRENT.json'
-        write_navigation(pointer, {'selected_version':run.as_posix()})
+        pointer = self.workflow.processed/'CURRENT.json'
+        write_navigation(pointer, {'path': run.name, 'manifest_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+        return run, path, manifest, pointer
+
+    def test_preview_validates_package_pointer_without_reselecting_current(self):
+        run, path, manifest, pointer = self.preview_fixture()
         before=pointer.read_bytes()
-        with patch('dataset.manage_dataset.serve_review') as serve:
+        with patch('dataset.manage_dataset.serve_viewer') as serve:
             self.workflow.preview(open_browser=False)
-            self.assertTrue(serve.call_args.kwargs['read_only'])
-            self.assertTrue(serve.call_args.kwargs['frozen_preview'])
+            self.assertEqual(serve.call_args.args[0], run)
+            self.assertFalse(serve.call_args.kwargs['open_browser'])
             self.assertEqual(pointer.read_bytes(),before)
         manifest['task_id']='other'
         path.write_text(json.dumps(manifest),encoding='utf-8')
-        with self.assertRaisesRegex(ValueError,'Cross-task'):
+        with self.assertRaisesRegex(ValueError,'清单已变化'):
             self.workflow.preview(open_browser=False)
+        with self.assertRaisesRegex(ValueError,'任务'):
+            self.workflow.preview(run, open_browser=False)
         manifest['task_id']=self.workflow.task.id
+        manifest['engineering_only'] = False
         path.write_text(json.dumps(manifest),encoding='utf-8')
-        index.write_text('changed',encoding='utf-8')
-        with self.assertRaisesRegex(ValueError,'指纹'):
+        with self.assertRaisesRegex(ValueError,'范围'):
+            self.workflow.preview(run, open_browser=False)
+        write_navigation(pointer, {'path':'../../outside', 'manifest_sha256':'none'})
+        with self.assertRaisesRegex(ValueError,'escapes'):
             self.workflow.preview(open_browser=False)
+
+    def test_select_processed_pack_updates_portable_and_legacy_navigation(self):
+        run, path, manifest, pointer = self.preview_fixture()
+        self.workflow.select_pack(run)
+        self.assertEqual(json.loads(pointer.read_text(encoding='utf-8'))['path'], run.name)
+        with patch('dataset.manage_dataset.serve_viewer') as serve:
+            self.workflow.preview(open_browser=False)
+            self.assertEqual(serve.call_args.args[0], run)
+        legacy = json.loads((self.workflow.output/'TRAINING_PACK_CURRENT.json').read_text(encoding='utf-8'))
+        self.assertEqual(legacy['path'], run.as_posix())
 
     def test_preview_menu_occupied_port_does_not_close_old_service_or_process_data(self):
         import socket
         from dataset.manage_dataset import preview_menu
+        self.preview_fixture(engineering=False)
         with socket.socket() as busy:
             if hasattr(socket,'SO_EXCLUSIVEADDRUSE'):
                 busy.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)

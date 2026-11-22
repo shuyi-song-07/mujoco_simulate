@@ -20,7 +20,8 @@ def cache_video(source, selected_indices, output, width, height):
                                      shape=(len(ids), height, width, 3))
     written = 0
     previous_pts = None
-    with av.open(str(source["path"])) as container:
+    from .storage import resolve_raw
+    with av.open(str(resolve_raw(source["path"]))) as container:
         for frame in container.decode(video=0):
             if frame.pts is None:
                 raise ValueError("Video frame has no presentation timestamp")

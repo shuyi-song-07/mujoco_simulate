@@ -1,4 +1,4 @@
-"""Raw evidence audit, reversible human review and Prepared export.
+"""Raw evidence audit, automatic cropping and Prepared export.
 
 Internal engine. Daily entry: dataset/START-DATASET.cmd or manage_dataset.py.
 No command changes raw episodes or starts training.
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from tasks.data_schema import (SIDES, descriptor, scoped, state_dim, action_dim, state_width_indices, action_width_indices)
 
-from dataset.task3.review_sources import select_review_sources
+from dataset.common.media_sources import select_review_sources
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,7 +26,6 @@ from dataset.task3.curation_io import discover_episodes, load_episode, audit_epi
 from dataset.task3.curation_rules import load_config, validate_config, effective_config
 from dataset.task3.curation_config import excluded_episode_reason
 from dataset.task3.frame_evidence import build_frame_evidence
-from dataset.task3.review_server import load_reviews, serve_review, validate_frame_overrides
 
 
 VERSION = "papera-curation-run-v1"
@@ -82,9 +81,10 @@ def new_output(source, output):
 
 
 def check_fingerprints(fingerprints):
-    """Re-hash (not only stat) before accepting a human-reviewed derivation."""
+    """Re-hash sources before accepting a derived dataset."""
     for old in fingerprints:
-        current = fingerprint_file(Path(old["path"]), force=True)
+        from .storage import resolve_raw
+        current = fingerprint_file(resolve_raw(old["path"]), force=True)
         if any(current[k] != old[k] for k in ("sha256", "size", "mtime_ns")):
             raise ValueError(f"Source changed since audit; create a new audit: {old['path']}")
 
@@ -274,58 +274,6 @@ def audit(source, output, config=None, workers=2, check_videos=True, limit=None,
     return manifest
 
 
-def apply_review(rows, review):
-    """Apply reversible manual intervals and re-segment without erasing cuts."""
-    validate_frame_overrides(rows, review)
-    rows = copy.deepcopy(rows)
-    if rows and "policy_decision" in rows[0]:
-        from dataset.task3.curation_rules import resegment_rows
-        for row in rows:
-            raw = row["raw_frame_index"]
-            excluded = any(a <= raw < b for a, b in review["exclude_intervals"])
-            required = any(a <= raw < b for a, b in review["keep_intervals"])
-            row["human_decision"] = "exclude" if excluded else "keep" if required else None
-            row["human_reason"] = review.get("notes", "") if excluded or required else None
-            row["keep"] = False if excluded else True if required else row["keep"]
-            row["effective_keep"] = row["keep"]
-            # policy_reason and physical evidence never change on manual edits.
-            row["reason"] = list(row["policy_reason"])
-            row["review_status"] = review["quality"]
-            row["curation_approved"] = review["quality"] in ("A", "B") and bool(review.get("watched_full"))
-            row["training_approved"] = False
-            row["training_ready"] = False
-        resegment_rows(rows)
-        return rows
-    # Frozen historical training artifacts retain their old manual-interval
-    # semantics; this is not an old automatic curation strategy or daily entry.
-    segment, previous, old_segment = -1, None, None
-    for row in rows:
-        raw = row["raw_frame_index"]; old = row.get("segment_id")
-        if any(a <= raw < b for a, b in review["exclude_intervals"]):
-            row["keep"] = False; row["reason"] = ["human_excluded"]
-        elif any(a <= raw < b for a, b in review["keep_intervals"]):
-            if "invalid_numeric" in row["reason"]:
-                raise ValueError("Human keep cannot override invalid numeric evidence")
-            row["keep"] = True; row["reason"].append("human_required_context")
-        if not row["keep"]:
-            row["segment_id"] = None; previous = None; old_segment = None
-            continue
-        boundary = (previous is None or raw != previous["raw_frame_index"] + 1 or
-            row.get("control_epoch") != previous.get("control_epoch") or
-            row.get("session") != previous.get("session") or
-            bool(set(row.get("cut_reasons", [])) - {"first_retained_frame", "filtered_gap"}) or
-            (old is not None and old_segment is not None and old != old_segment) or
-            not 0 < row["original_time_s"] - previous["original_time_s"] <= .05)
-        if boundary:
-            segment += 1
-        row["segment_id"] = segment
-        row["review_status"] = review["quality"]
-        row["curation_approved"] = True
-        row["training_approved"] = False  # Executor/target contract remains a separate gate.
-        previous, old_segment = row, old
-    return rows
-
-
 @scoped
 def normalized_geometry(rows, measurements):
     """Keep both raw coordinate systems and a wrist-relative, scale-normalized target.
@@ -376,41 +324,32 @@ def optional_file_sha(path):
 
 
 @scoped
-def prepared_rows(rows, review, review_mode):
-    """Use the frozen policy once; retain explicit human exclusions in auto mode.
-
-    Pending human keeps cannot restore automatically removed frames. A completed
-    A/B review can apply both keeps and exclusions in either export mode.
-    """
+def prepared_rows(rows, review=None, review_mode='auto'):
+    """Use frozen automatic decisions exclusively; historical reviews are inert."""
+    if review_mode != 'auto':
+        raise ValueError('Manual review is retired; use automatic processing')
     rows = copy.deepcopy(rows)
     for row in rows:
         row.pop('human_decision', None)
         row.pop('human_reason', None)
         row['keep'] = row.get('policy_decision') == 'keep'
         row['effective_keep'] = row['keep']
-    human_reviewed = review.get('quality') in ('A', 'B') and review.get('watched_full') is True
-    effective_review = copy.deepcopy(review)
-    if not human_reviewed:
-        effective_review['keep_intervals'] = []
-    if human_reviewed or effective_review.get('exclude_intervals'):
-        rows = apply_review(rows, effective_review)
-    else:
-        from dataset.task3.curation_rules import resegment_rows
-        resegment_rows(rows)
+    from dataset.task3.curation_rules import resegment_rows
+    resegment_rows(rows)
     for row in rows:
-        row['review_status'] = review['quality'] if human_reviewed else 'unreviewed'
+        row['review_status'] = 'automatic'
         row['review_mode'] = review_mode
-        row['human_reviewed'] = human_reviewed
-        row['curation_approved'] = human_reviewed
+        row['human_reviewed'] = False
+        row['curation_approved'] = False
         row['training_candidate'] = bool(row['keep'])
         row['training_ready'] = False
     return rows
 
 
 @scoped
-def prepare(run, output, *, review_mode='reviewed'):
-    if review_mode not in ('auto', 'reviewed'):
-        raise ValueError('review_mode must be auto or reviewed')
+def prepare(run, output, *, review_mode='auto'):
+    if review_mode != 'auto':
+        raise ValueError('Manual review is retired; use automatic processing')
     run = Path(run).resolve()
     manifest_bytes = (run / "manifest.json").read_bytes()
     manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
@@ -423,49 +362,38 @@ def prepare(run, output, *, review_mode='reviewed'):
             or digest(effective_config(manifest["config"])) != manifest["effective_config_sha256"]):
         raise ValueError("Curation configuration changed")
     implementation = implementation_fingerprints()
-    review_path = run / "reviews.json"
-    review_sha = optional_file_sha(review_path)
-    reviews = load_reviews(run, manifest)
+    review_sha = None
+    reviews = {'binding': None, 'episodes': {}}
     selected, selection = [], []
     for ep in manifest['episodes']:
-        review = reviews['episodes'].get(ep['key'], {'quality': 'pending', 'watched_full': False,
-            'exclude_intervals': [], 'keep_intervals': [], 'notes': ''})
+        review = {'quality': 'automatic', 'watched_full': False,
+            'exclude_intervals': [], 'keep_intervals': [], 'notes': ''}
         reason = (excluded_episode_reason(manifest['config'], ep['key'])
                   or ep.get('quality_exclusion_reason'))
         if reason:
             reason = 'explicit_quality_exclusion: ' + reason
-        elif review['quality'] in ('C', 'rejected'):
-            reason = 'human_excluded_quality'
         elif not ep.get('structural_pass'):
             reason = 'structural_or_alignment_failure'
-        elif review_mode == 'reviewed' and not (
-                review['quality'] in ('A', 'B') and review.get('watched_full') is True):
-            reason = 'not_fully_reviewed_AB'
         selection.append({'key': ep['key'], 'included': reason is None,
                           'reason': reason, 'quality': review['quality']})
         if reason is None:
             selected.append((ep, review))
     if not selected:
-        if review_mode == 'reviewed':
-            raise ValueError('No A/B episodes approved after full video review; no output written.')
         raise ValueError('No structurally valid, non-excluded automatic candidates; no output written.')
     # Validate all sources and derived indexes before creating the destination.
     unique = {f["path"]: f for e, _ in selected for f in e["source_fingerprints"]}
     check_fingerprints(unique.values())
-    if optional_file_sha(review_path) != review_sha:
-        raise ValueError("Review changed during preparation preflight; retry with a stable review")
     ready = []
     for ep, review in selected:
         path = inside(run, run / ep["index_path"])
         if hashlib.sha256(path.read_bytes()).hexdigest() != ep["index_sha256"]:
             raise ValueError(f"Audit frame index changed: {ep['key']}")
-        validate_frame_overrides(read_rows(path), review)
         views = [v for v in ep['video_sources'] if v.get('camera') == 'oblique']
         if len(views) != 1:
             raise ValueError(f"Expected one oblique training video: {ep['key']}; convert historical RGB first")
         if not any(r['keep'] for r in prepared_rows(read_rows(path), review, review_mode)):
             decision = next(x for x in selection if x['key'] == ep['key'])
-            decision.update(included=False, reason='no_frames_after_manual_exclusion')
+            decision.update(included=False, reason='no_frames_after_automatic_crop')
             continue
         ready.append((ep,review))
     selected = ready
@@ -516,12 +444,12 @@ def prepare(run, output, *, review_mode='reviewed'):
         np.savez_compressed(directory / "arrays.npz", **arrays)
         write_rows(directory / "frames.jsonl", rows)
         write_json(directory / 'sequence.json', sequence)
-        human_reviewed = review.get('quality') in ('A', 'B') and review.get('watched_full') is True
+        human_reviewed = False
         training_sources = [v for v in ep['video_sources'] if v.get('camera') == 'oblique']
         review_sources = ep.get('review_video_sources', select_review_sources(ep['video_sources']))
         outputs.append({"key": ep["key"], "session": ep["session"], "review": review,
             'review_mode': review_mode, 'human_reviewed': human_reviewed,
-            'review_status': review['quality'] if human_reviewed else 'unreviewed',
+            'review_status': 'automatic',
             "arrays_path": str((directory / "arrays.npz").relative_to(output)),
             "index_path": str((directory / "frames.jsonl").relative_to(output)),
             'sequence_path': str((directory / 'sequence.json').relative_to(output)),
@@ -537,8 +465,6 @@ def prepare(run, output, *, review_mode='reviewed'):
         print(f"Prepared {ep['key']}: {len(kept)} frames", flush=True)
     # Fail if any source changed while normalized targets were being derived.
     check_fingerprints(unique.values())
-    if optional_file_sha(run / 'reviews.json') != review_sha:
-        raise ValueError("Review changed during preparation; this incomplete output has no completion manifest")
     if hashlib.sha256((run / "manifest.json").read_bytes()).hexdigest() != manifest_sha:
         raise ValueError("Audit manifest changed during preparation")
     for ep, _ in selected:
@@ -549,7 +475,8 @@ def prepare(run, output, *, review_mode='reviewed'):
     from tasks.artifacts import fields
     prepared = {**fields(manifest), "version": "papera-prepared-single-view-v2", 'pipeline_stage': 'prepared',
         'sequence_contract': SEQUENCE_VERSION,
-        'complete': True, 'review_mode': review_mode, 'human_reviewed': human_reviewed,
+        'complete': True, 'review_mode': review_mode, 'human_reviewed': False,
+        'selection_origin': 'automatic_only',
         'selection': selection, "selection_policy": POLICY, "audit_run": str(run),
         "source_manifest_sha256": manifest_sha, "reviews_sha256": review_sha,
         "source_fingerprints_sha256": manifest["source_fingerprints_sha256"],
@@ -566,7 +493,7 @@ def prepare(run, output, *, review_mode='reviewed'):
         'training_candidate': not manifest.get('engineering_only', False), "training_approved": False, "training_ready": False,
         "training_compatibility": {"status": "requires_training_pack",
             "reason": "Build and verify Training Pack; training.papera consumes its Safe Stitch virtual sequences and masks."},
-        "remaining_gate": "Prepared is not a model input. Export Training Pack and complete data quality review.",
+        "remaining_gate": "Build and verify the processed dataset before training.",
         "split_rule": "Split by original episode/session before generating windows; fit statistics on train only"}
     write_json(output / "parameters.json", manifest["config"])
     if implementation_fingerprints() != implementation:

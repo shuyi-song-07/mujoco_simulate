@@ -56,6 +56,22 @@ class TrainingPackCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'S16/A14'):
             check_pack(self.pack, 'tray_to_platform', act_config=self.act, dp_config=bad)
 
+    def test_all_train_checks_real_training_members_without_inventing_validation(self):
+        from dataset.common.training_pack import repartition_all_train
+        output = self.root / 'all_train_check'
+        repartition_all_train(self.pack, output)
+        report = check_pack(output, 'tray_to_platform', act_config=self.act, dp_config=self.dp,
+                            full_verify=True)
+        self.assertFalse(report['independent_validation_available'])
+        self.assertEqual(report['counts']['val']['episodes'], 0)
+        self.assertEqual(report['counts']['val']['windows'], 0)
+        self.assertEqual(report['counts']['train']['episodes'], report['episodes'])
+        self.assertEqual(set(report['act']), {'train'})
+        for history in ('H1', 'H2'):
+            self.assertEqual(set(report['dp'][history]), {'train'})
+            self.assertEqual(report['dp'][history]['train']['windows'], report['act']['train']['windows'])
+        self.assertFalse(report['training_started'])
+
     def test_padding_cannot_carry_targets_and_provenance_cannot_cross_boundary(self):
         dataset = SafeStitchDataset(prepare_pack(self.pack, image_size=[64, 48]))
         self.addCleanup(dataset.close)

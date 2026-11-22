@@ -12,3 +12,5 @@ outputs/**
 # Downloaded DINOv3 weights stay local; SOURCE/config/license are tracked.
 /assets/models/dinov3_vits16/*.safetensors
 /assets/models/dinov3_vits16/*.part
+
+datasets_raw/

@@ -150,12 +150,19 @@ class DiffusionDataTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             prepare_data(self.pack/"missing", "tray_to_platform", self.config, engineering=True)
 
-    def test_lightweight_validation_skips_file_and_current_source_hashes(self):
-        with patch.object(training_pack, "sha256", side_effect=AssertionError("file hash")), \
+    def test_lightweight_hashes_frozen_sources_but_skips_large_files_and_current_sources(self):
+        actual_sha256=training_pack.sha256
+        frozen_sources=(self.pack/'sources.json').resolve()
+        def small_sources_hash(path):
+            self.assertEqual(Path(path).resolve(),frozen_sources,
+                             'Lightweight validation must not hash other files or current sources')
+            return actual_sha256(path)
+        with patch.object(training_pack, "sha256", side_effect=small_sources_hash) as hashes, \
              patch("tasks.registry.get", side_effect=AssertionError("current task source gate")):
             binding = prepare_data(self.pack, "tray_to_platform", self.config, engineering=True)
             data = self.dataset(binding)
             self.assertEqual(data[0]["action"].shape, (30,14))
+            self.assertGreater(hashes.call_count,0)
         self.assertIn("no_file_hashes", binding["verification"])
 
     def test_hash_audit_is_optional_and_default_official_verify_remains_strict(self):

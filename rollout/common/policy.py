@@ -100,7 +100,7 @@ def _verify_single_pack(run_dir, provenance, verify_cache):
                                   'papera-single-oblique-act-gesture-1'):
         raise ValueError('Legacy local ACT model: the official-core network requires a new training run; historical weights and results are unchanged')
     if (provenance.get("data_contract") != pack_data.VERSION
-            or provenance.get("action_alignment") != training_pack.ALIGNMENT
+            or provenance.get("action_alignment") != binding.get("action_alignment")
             or binding.get("version") != pack_data.VERSION
             or binding.get("pack_path") != str(pack)
             or binding.get("manifest_sha256") != provenance["pack_manifest_sha256"]
@@ -119,12 +119,13 @@ def _verify_single_pack(run_dir, provenance, verify_cache):
                            (ROOT/"training/papera/data.py", provenance["normalizer_source_sha256"])):
         hashes[str(path)] = _hash_check(path, expected)
     manifest = _read(pack/"manifest.json")
+    training_pack.validate_training_contract(manifest)
     split, stats = _read(run_dir/"split.json"), _read(run_dir/"stats.json")
-    if (manifest.get("version") != training_pack.VERSION or manifest.get("complete") is not True
+    if (manifest.get("version") != binding.get('pack_version') or manifest.get("complete") is not True
             or manifest.get("sequence_contract") != binding["sequence_contract"]
             or manifest.get("cameras") != ["oblique"] or manifest.get("split") != split
             or split != binding.get("split") or stats != binding.get("stats")
-            or manifest.get("action_alignment") != training_pack.ALIGNMENT
+            or manifest.get("action_alignment") != binding.get('action_alignment')
             or binding.get("image_size") != config.get("image_size")
             or binding.get("cached_image_size") != [manifest["config"]["image_width"],
                                                      manifest["config"]["image_height"]]):
@@ -209,7 +210,10 @@ def _verify(run_dir, checkpoint, verify_cache, allow_overfit=False):
             or completion["step"] != completion["target_steps"]
             or completion["step"] != config["steps"] or completion["step"] <= 0):
         raise ValueError("Evaluation requires a complete non-engineering training run")
-    expected_alignment = "next_control_tick_at_raw_observation_anchors" if single_view else ALIGNMENT
+    from dataset.common import training_pack
+    pack_version = provenance.get('pack_binding', {}).get('pack_version')
+    expected_alignment = (training_pack.RECORDED_ALIGNMENT if pack_version == training_pack.RECORDED_VERSION
+                          else training_pack.ALIGNMENT)
     if provenance.get("action_alignment") != expected_alignment:
         raise ValueError("Checkpoint action timing is incompatible")
     if run["runtime"]["precision"] != config["precision"]:

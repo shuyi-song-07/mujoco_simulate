@@ -52,19 +52,66 @@ class RolloutCollectionSourceTests(unittest.TestCase):
             split_file=self.sources['split'], width=64, height=48)
 
     def test_verified_collection_threshold_groups_load_one_physical_domain(self):
-        source = load_scene_provenance(self.pack, raw_root=self.raw_root)
+        source = load_scene_provenance(self.pack)
         self.assertEqual(len(source['sources']), 4)
         self.assertEqual(source['demonstration_seeds'], [101,102,103,104])
         self.assertEqual(source['config']['task_binding'], self.manifest['task_binding'])
         self.assertEqual(source['training_cameras'], ['oblique'])
         self.assertEqual(source['source_task_bindings'], self.manifest['source_task_bindings'])
 
+    def test_union_remains_usable_without_original_raw_or_prepared(self):
+        target=self.root/'unavailable_original_sources'
+        assert self.raw_root.resolve().is_relative_to(self.root.resolve())
+        assert target.resolve().is_relative_to(self.root.resolve())
+        self.raw_root.rename(target)
+        training_pack.verify(self.pack)
+        source=load_scene_provenance(self.pack)
+        self.assertEqual(source['demonstration_seeds'],[101,102,103,104])
+        self.assertEqual(source['metadata_source'],'pack/sources.json')
+
+    def test_union_identifiers_accept_windows_and_linux_source_paths(self):
+        from dataset.common.merge_prepared import validate_manifest
+        from dataset.common.storage import source_id
+        original=json.loads((self.prepared/'manifest.json').read_text(encoding='utf-8'))
+        prefix=source_id(self.root)
+        for style, destination in [('windows','Q:\\unavailable\\原件'),('linux','/unavailable/原件')]:
+            with self.subTest(style=style):
+                def rewrite(value):
+                    if isinstance(value,dict):return {k:rewrite(v) for k,v in value.items()}
+                    if isinstance(value,list):return [rewrite(v) for v in value]
+                    if isinstance(value,str) and source_id(value).startswith(prefix+'/'):
+                        suffix=source_id(value)[len(prefix):]
+                        return destination+(suffix.replace('/','\\') if style=='windows' else suffix)
+                    return value
+                validated=validate_manifest(rewrite(original))
+                self.assertEqual(len(validated['episodes']),4)
+
+    def test_merge_reads_migrated_raw_and_preserves_original_identifiers(self):
+        import dataset.common.merge_prepared as merger
+        moves=[]
+        for source in self.sources['roots']:
+            raw=source.parent/'raw';moved=source.parent/'datasets_raw'
+            assert raw.resolve().is_relative_to(self.root.resolve())
+            assert moved.resolve().is_relative_to(self.root.resolve())
+            raw.rename(moved)
+            moves.append((raw.resolve(),moved.resolve()))
+        def resolve(value):
+            path=Path(value).resolve()
+            for old,new in moves:
+                if path==old or old in path.parents:return new/path.relative_to(old)
+            return path
+        with patch.object(merger,'resolve_raw',side_effect=resolve):
+            result=merger.merge_prepared(self.sources['roots'],self.root/'merged_after_move',
+                                        split_file=self.sources['split'])
+        self.assertEqual(result['dataset_collection_compatibility']['groups'],
+                         self.manifest['dataset_collection_compatibility']['groups'])
+
     def test_raw_source_binding_cannot_be_reassigned(self):
         altered = copy.deepcopy(self.manifest)
         altered['episodes'][-1]['source_task_binding'] = self.sources['canonical_binding']
         prepared.write_json(self.pack/'manifest.json', altered)
         with self.assertRaises(ValueError):
-            load_scene_provenance(self.pack, raw_root=self.raw_root)
+            load_scene_provenance(self.pack)
 
     def test_forged_same_domain_ledger_cannot_change_the_physical_scene(self):
         for name in ('manifest.json', 'prepared.manifest.json'):
@@ -74,15 +121,15 @@ class RolloutCollectionSourceTests(unittest.TestCase):
                 'frozen_collection_config']['scene']['table_top_z'] += .01
             prepared.write_json(path, value)
         with self.assertRaises(ValueError):
-            load_scene_provenance(self.pack, raw_root=self.raw_root)
+            load_scene_provenance(self.pack)
 
-    def test_changed_raw_metadata_is_rejected(self):
+    def test_changed_raw_metadata_cannot_change_frozen_rollout(self):
         path = Path(self.manifest['episodes'][-1]['source_ref']['metadata_path'])
         value = json.loads(path.read_text(encoding='utf-8'))
         value['config']['training_camera']['distance'] += .01
         prepared.write_json(path, value)
-        with self.assertRaises(ValueError):
-            load_scene_provenance(self.pack, raw_root=self.raw_root)
+        source = load_scene_provenance(self.pack)
+        self.assertEqual(source['config']['training_camera']['distance'], value['config']['training_camera']['distance'] - .01)
 
     def audited_camera_source(self):
         episode = self.manifest['episodes'][-1]
