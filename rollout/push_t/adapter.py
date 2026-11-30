@@ -1,4 +1,4 @@
-"""Push-T rollout semantics: source coverage and a locked single gripper."""
+"""Push-T rollout semantics: source coverage and the recorded gripper policy."""
 import math
 from .executor import SinglePushPolicyExecutor
 
@@ -20,7 +20,7 @@ def validate_scene(settings, config):
     pass  # Source Push-T has no paired-grasp lift confirmation.
 
 def success_description(default):
-    return '单臂 Push-T 使用源任务的 T 形覆盖率：达到 90% 并连续保持 0.5 秒；夹爪全程闭合，不要求抓取、抬升或开爪。'
+    return '单臂 Push-T 使用源任务的 T 形覆盖率：达到 90% 并连续保持 0.5 秒；按 T 块归位判断，允许夹爪保持闭合。'
 
 def update_stage_progress(controller, evidence, stages, elapsed):
     flags = {'push_contact': controller.contacts.get('robot_object', False),

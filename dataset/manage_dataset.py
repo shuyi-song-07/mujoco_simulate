@@ -207,8 +207,11 @@ class DatasetWorkflow:
         manifest = json.loads((run/'manifest.json').read_text(encoding='utf-8'))
         if manifest.get('task_id') != self.task.id or bool(manifest.get('engineering_only')) != self.engineering:
             raise ValueError('数据任务或工程测试范围不匹配')
-        if not manifest.get('complete') or manifest.get('storage_contract') != 'papera-portable-dataset-v1':
-            raise ValueError('请选择完整的可独立使用数据集；旧裁剪结果需要重新 build')
+        from dataset.common.viewer_server import is_curated_export
+        if (not manifest.get('complete') or
+                (manifest.get('storage_contract') != 'papera-portable-dataset-v1'
+                 and not is_curated_export(manifest))):
+            raise ValueError('请选择完整处理数据集或包含剪辑视频的 curated export')
         serve_viewer(run, port=port, raw_root=raw_root, open_browser=open_browser)
 
     def build(self, *, source=None, config=None, workers=2, recorded=False):

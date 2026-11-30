@@ -509,7 +509,7 @@ def _execution_state(pc, metadata, grippers):
     strategy = frozen if frozen is not None else configured
     recorded = pc.get('gripper_trigger_policy')
     shared_reasons = []
-    if strategy not in (('palm_fist_level_v2',) if schema_for().version == 'single-panda-pick-v1' else ('push_locked_v1',) if len(SIDES) == 1 else ('level_v1', 'palm_fist_edge_v1', 'palm_fist_edge_v2', 'palm_fist_level_v2')):
+    if strategy not in (('palm_fist_level_v2',) if schema_for().version == 'single-panda-pick-v1' else ('push_locked_v1','palm_fist_level_v2') if len(SIDES) == 1 else ('level_v1', 'palm_fist_edge_v1', 'palm_fist_edge_v2', 'palm_fist_level_v2')):
         shared_reasons.append('frozen_gripper_strategy_unavailable')
     if frozen is not None and configured is not None and frozen != configured:
         shared_reasons.append('frozen_gripper_strategy_mismatch')

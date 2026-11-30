@@ -101,6 +101,38 @@ class ViewerServerTests(unittest.TestCase):
         self.assertFalse(data['raw_available'])
         self.assertEqual(data['rows'][2]['state_recorded'], [.1] * 9)
 
+    def test_gestures_follow_raw_rows_including_deleted_frames_without_raw_video(self):
+        # Observation categories may differ from the action still being executed.
+        self.rows[0]['auxiliary'] = {'left': {'category': 'Open_Palm', 'reason': 'recorded_category_no_score'}}
+        self.rows[1]['auxiliary'] = {'left': {'category': 'Closed_Fist', 'reason': 'measurement_unavailable_or_not_causal'}}
+        self.rows[2]['original_control_labels'] = {'interaction_modes': {'left': 'Z_CLOSE'}}
+        self.rows[2]['evidence'] = {'accepted_intent': {'left': {'recorded_category': 'Closed_Fist'}}}
+        self.index.write_text('\n'.join(json.dumps(r) for r in self.rows), encoding='utf-8')
+        self.manifest['episodes'][0]['files'][0] = self.record(self.index, 'frames.jsonl')
+        self.save_manifest()
+        before = self.index.read_bytes()
+        self.raw.unlink()  # Only this fixture's original video.
+        status, _, content = self.server()('/api/episode/0')
+        self.assertEqual(status, 200)
+        data = json.loads(content)
+        self.assertFalse(data['raw_available'])
+        self.assertEqual(data['frame_map'], [0, 2])
+        self.assertEqual(data['rows'][0]['gestures'], {'left': {'category': 'Open_Palm', 'reason': 'recorded_category_no_score'}})
+        self.assertEqual(data['rows'][1]['gestures']['left']['category'], 'Closed_Fist')
+        self.assertEqual(data['rows'][1]['gestures']['left']['reason'], 'measurement_unavailable_or_not_causal')
+        self.assertFalse(data['rows'][1]['keep'])
+        self.assertEqual(data['rows'][2]['gestures']['left'], {'category': None, 'reason': None})
+        self.assertEqual(self.index.read_bytes(), before)
+
+    def test_gesture_sides_are_not_substituted(self):
+        from dataset.common.viewer_server import recorded_gestures
+        row = {'auxiliary': {'left': {'category': 'ILoveYou'}, 'right': {'category': 'Closed_Fist'}}}
+        self.assertEqual(recorded_gestures(row, ['left', 'right']), {
+            'left': {'category': 'ILoveYou', 'reason': None},
+            'right': {'category': 'Closed_Fist', 'reason': None}})
+        self.assertEqual(list(recorded_gestures(row, ['left'])), ['left'])
+        self.assertEqual(recorded_gestures({'auxiliary': None}, ['left'])['left']['category'], None)
+
     def test_relocated_raw_root_is_matched_by_relative_source_path(self):
         self.manifest['episodes'][0]['source_ref']['dataset_root'] = '/server/datasets_raw/capture'
         source = '/server/datasets_raw/capture/video.mp4'
@@ -120,6 +152,37 @@ class ViewerServerTests(unittest.TestCase):
         self.save_manifest()
         with self.assertRaisesRegex(ValueError, '数据版本已变化'):
             store.episode(0)
+
+    def test_curated_export_preview_preserves_saved_cuts_and_sources(self):
+        ep = self.manifest['episodes'][0]
+        source = '/Users/operator/datasets/capture/video.mp4'
+        self.manifest.update(version='papera-curated-export-collection-v1',
+                             pipeline_stage='curated_export_collection', training_ready=False)
+        ep['kept_frames'] = ep.pop('frames')
+        ep['raw_frames'] = 3
+        ep['cut_video_path'] = ep.pop('processed_video')['path']
+        ep['video_sources'] = [{**ep.pop('source_video'), 'path': source, 'camera': 'oblique'}]
+        ep['source_ref']['dataset_root'] = '/Users/operator/datasets/capture'
+        ep['source_fingerprints'][0]['path'] = source
+        ep['index_sha256'] = ep.pop('files')[0]['sha256']
+        self.save_manifest()
+        before = (self.pack / 'manifest.json').read_bytes()
+        store = ViewerStore(self.pack, raw_root=self.raw_root)
+        data = store.index(0)
+        self.assertEqual(data['frame_map'], [0, 2])
+        self.assertTrue(data['raw_available'])
+        self.assertEqual(store.raw_video(0), self.raw)
+        self.assertEqual(store.media(0, 'processed'), self.video)
+        request = self.server()
+        self.assertEqual(json.loads(request('/api/manifest')[2])['episodes'][0]['frames'], 2)
+        self.assertEqual(request('/media/0/processed', headers={'Range': 'bytes=0-3'})[2], bytes(range(4)))
+        self.assertEqual(request('/api/review', method='POST')[0], 405)
+        self.assertEqual((self.pack / 'manifest.json').read_bytes(), before)
+        with self.assertRaises(ValueError):
+            store.package_file(0, '../outside.mp4')
+        self.index.write_text('changed', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '文件与当前数据版本不一致'):
+            store.index(0)
 
     def test_package_paths_cannot_escape_the_dataset(self):
         with self.assertRaises(ValueError):

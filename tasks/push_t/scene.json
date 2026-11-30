@@ -195,7 +195,7 @@
     "schema_version": "single-panda-push-v1"
   },
   "gesture_control": {
-    "gripper_trigger_policy": "push_locked_v1"
+    "gripper_trigger_policy": "palm_fist_level_v2"
   },
   "operator_view": {
     "top_robot_alpha": 0.3

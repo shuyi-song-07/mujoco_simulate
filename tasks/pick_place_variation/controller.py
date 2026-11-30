@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import mujoco
 import numpy as np
 
-from simulation.mujoco.single_arm.task_controller import SingleArmTaskController, PushContact
+from simulation.mujoco.single_arm.base_controller import SingleArmController, SingleArmContact
 from simulation.mujoco.dual_arm.panda_arm_controller import matrix_to_rpy, rpy_to_matrix
 from simulation.mujoco.dual_arm.task_states import ControlMode, GripperLatch, TaskState
 from simulation.mujoco.dual_arm.task_metrics import DualArmMetrics
@@ -17,31 +17,17 @@ from .ik import apply_cartesian_action
 VERSION='single-panda-pick-v1'
 POLICY='palm_fist_level_v2'
 
-class PickContact(PushContact):
-    def status(self):
-        c=self.controller
-        w=c.left.gripper_status()
-        active=not c.paused
-        opening=active and c.interaction_mode=='Z_OPEN'
-        grasp=bool(all(c.contacts.get('left_fingers',[])) and len(c.contacts.get('left_fingers',[]))==2)
-        direction=float(np.sign(w['goal_width_m']-w['command_width_m']))
-        values=dict(grasp_stable=grasp,stable_grasps=grasp,interaction_modes=c.interaction_mode,
-            interaction_mode_event_id=c.mode_event_id,release_intent=opening,release_executed=c.release_event is not None,
-            release_opening=c.release_event is not None and direction>0,release_armed=False,release_progress_s=0.,
-            release_intent_event_id=c.mode_event_id if opening else None,release_event_id=c.release_event,
-            release_cycle_state='OPENING' if c.release_event else 'IDLE',release_reentry_pending=False,
-            aperture_direct_enabled=False,operation_hold_width_m=None,hold_width_m=None,rate_interrupted_release_hold=False,
-            gripper_rate_enabled=active and direction!=0,gripper_rate_direction=direction,
-            gripper_goal_width_m=w['goal_width_m'],gripper_command_width_m=w['command_width_m'])
-        return dict(state='LEFT_GRASP' if grasp else 'FREE',control_protocol=self.protocol,
-            gripper_trigger_policy=POLICY,policy_contract_version='gesture-level-mode-policy-v2',
-            ever_dual=False,released=c.release_event is not None,
-            support_surface=c.support_surface,support_ready=c.support_force_n>.01,support_force_n=c.support_force_n,
-            contact_forces_n={'left':list(c.finger_forces)},**{k:{'left':v} for k,v in values.items()})
+class PickContact(SingleArmContact):
+    def has_grasp(self):
+        fingers=self.controller.contacts.get('left_fingers',[])
+        return len(fingers)==2 and all(fingers)
 
-class PickController(SingleArmTaskController):
-    def __init__(self,config,model=None,data=None):
-        super().__init__(config,create_model(config) if model is None else model,data)
+
+class PickController(SingleArmController):
+    model_factory=staticmethod(create_model)
+    contact_type=PickContact
+    schema_version=VERSION
+    supported_gripper_policies=(POLICY,)
 
     def reset(self,seed=0):
         self.seed=int(seed)
@@ -54,12 +40,7 @@ class PickController(SingleArmTaskController):
         self.target_position=np.asarray(self.initial_state['target_position'])
         self.target_yaw=0.
         a=self.left
-        a.reset()
-        width=a.max_gripper_width_m
-        self.data.qpos[a.finger_qpos_indices]=width/2
-        a.gripper_requested_width_m=a.gripper_goal_width_m=width
-        a._write_gripper_width(width)
-        mujoco.mj_forward(self.model,self.data)
+        a.reset(gripper='open')
         self.ik=SimpleNamespace(model=self.model,data=self.data,action_data=a.ik_data,base_id=a.base_id,
             hand_id=self.model.body('left_hand').id,gripper_yaw_actuator_id=a.yaw_actuator_id,
             gripper_yaw_qpos_address=a.yaw_qpos_index,gripper_yaw_joint_id=a.yaw_joint_id,
@@ -70,7 +51,7 @@ class PickController(SingleArmTaskController):
         self.paused=False;self.pause_reason=self.failure_reason=None
         self.interaction_mode='HOLD';self.mode_event_id=self.release_event=None
         self.hand_state={};self.telemetry={};self.metrics=DualArmMetrics()
-        self.success_monitor=PlateMonitor(self.config);self.contact_control=PickContact(self)
+        self.success_monitor=PlateMonitor(self.config)
         self.success_tail=self.last_action_result=self.last_gripper_event=None
         self.gripper_event=False; self._seen_event_ids=set();self._last_sent_at=-math.inf
         self._task_started_at=self._last_command_sim_time=None;self._physics_remainder=0.
@@ -122,27 +103,14 @@ class PickController(SingleArmTaskController):
         self._pose_target(self.left.command_position+delta,matrix_to_rpy(self.left.command_rotation))
         return True
 
-    def apply_command(self, payload, now_ms=None):
-        if isinstance(payload, dict) and payload.get('command') == 'metric_action':
-            return self.apply_action(payload.get('action'), payload.get('schema_version', VERSION))
-        return super().apply_command(payload, now_ms=now_ms)
-
-    def _result(self,accepted,reason=None,requested=None,modes=None):
-        if accepted and modes is not None and requested is not None:
-            mode=self.interaction_mode
-            if mode=='Z_OPEN':
-                if self.release_event is None and all(self.contacts['left_fingers']):
-                    self.release_event=self.mode_event_id
-                self.left.set_gripper_width(self.left.max_gripper_width_m)
-            elif mode=='Z_CLOSE':
-                self.release_event=None;self.left.set_gripper_width(0.)
-            else:
-                self.release_event=None;self.left.hold_gripper()
-            reason=None
-            self.start_task_timer()
-        out=super()._result(accepted,reason,requested,modes)
-        out.update(gripper_trigger_policy=POLICY,policy_contract_version='gesture-level-mode-policy-v2')
-        return out
+    def apply_gripper_mode(self,mode):
+        if mode=='Z_OPEN':
+            if self.release_event is None and all(self.contacts['left_fingers']):
+                self.release_event=self.mode_event_id
+        else:
+            self.release_event=None
+        super().apply_gripper_mode(mode)
+        self.start_task_timer()
 
     def pause(self,reason='manual_pause',fail=False):
         tail = self.success_tail
@@ -188,7 +156,7 @@ class PickController(SingleArmTaskController):
                 self.success_tail['active'] = False
                 self.left.hold_gripper()
             if self.task_state != TaskState.DONE and self._last_command_sim_time is not None and self.data.time-self._last_command_sim_time>.25:
-                self.pause('stale_control');self._last_command_sim_time=None
+                self.pause('stale_control')
             self.left.advance_gripper()
             mujoco.mj_step(self.model,self.data)
         self.ee_speeds=[float(np.linalg.norm(self.left.get_actual_pose()[0]-old)/dt)]

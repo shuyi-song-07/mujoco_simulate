@@ -2,7 +2,7 @@
   "task_id": "push_t",
   "display_name": "单臂 Push-T 推动归位",
   "status": "ready",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "scene_id": "PUSH_T",
   "scene_config": "tasks/push_t/scene.json",
   "model_xml": "tasks/push_t/assets/push_t_scene.xml",
@@ -34,7 +34,8 @@
     "tasks/push_t/evidence.py",
     "tasks/push_t/evaluation.json",
     "tasks/push_t/SOURCE.json",
-    "simulation/mujoco/single_arm/task_controller.py"
+    "tasks/push_t/controller.py",
+    "simulation/mujoco/single_arm/base_controller.py"
   ],
   "evaluation_config": "tasks/push_t/evaluation.json",
   "cameras": "Original 145-degree overview recorded as oblique; original top/front auxiliary views.",

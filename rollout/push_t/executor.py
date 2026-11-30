@@ -30,7 +30,7 @@ DEFAULT_EXECUTOR_CONFIG = {
 
 
 class SinglePushPolicyExecutor:
-    """Project A7 onto the declared fixed-orientation, closed-gripper push task.
+    """Project A7 onto the declared fixed-orientation push task and its frozen width policy.
 
     No paired grasp state is invented. The controller remains responsible for
     velocity limits, workspace, IK and physical command acceptance.
@@ -60,7 +60,7 @@ class SinglePushPolicyExecutor:
             raise ValueError('policy_executor_requires_60_hz_control_ticks')
         self.calls += 1
         requested = projected = None
-        report = {'fixed_closed_gripper': True, 'fixed_orientation': True}
+        report = {'fixed_closed_gripper': c.fixed_closed_gripper, 'fixed_orientation': True}
         try:
             if isinstance(action, (str, bytes)):
                 raise ValueError
@@ -75,7 +75,7 @@ class SinglePushPolicyExecutor:
             wanted = c.left.task_rotation @ rpy_to_matrix(requested[3:6])
             residual = rotation_angle(wanted, c.left.fixed_rotation)
             projected[3:6] = matrix_to_rpy(c.left.task_rotation.T @ c.left.fixed_rotation)
-            projected[6] = 0.
+            projected[6] = 0. if c.fixed_closed_gripper else np.clip(requested[6], 0., c.left.max_gripper_width_m)
             report['orientation_residual_rad'] = [float(residual)]
             if residual > self.config['max_orientation_projection_rad']:
                 result = {'accepted': False, 'reason': 'policy_orientation_residual_exceeded'}

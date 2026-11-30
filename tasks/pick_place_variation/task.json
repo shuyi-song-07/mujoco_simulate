@@ -35,7 +35,7 @@
     "tasks/pick_place_variation/success.py",
     "tasks/pick_place_variation/controller.py",
     "tasks/pick_place_variation/evaluation.json",
-    "simulation/mujoco/single_arm/task_controller.py"
+    "simulation/mujoco/single_arm/base_controller.py"
   ],
   "evaluation_config": "tasks/pick_place_variation/evaluation.json",
   "cameras": "Dataset-era 145-degree overview as oblique plus operator cameras.",

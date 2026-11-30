@@ -22,6 +22,7 @@
     <div class="cv-timeline-top"><h2>原始帧时间条</h2><div class="cv-legend"><span><i class="cv-dot keep"></i><span id="kept-count"></span></span><span><i class="cv-dot cut"></i><span id="removed-count"></span></span></div></div>
     <div class="cv-track"><div class="cv-segments" id="segments" aria-hidden="true"></div><input id="seek" type="range" min="0" step="1" value="0" aria-label="按原始帧定位"></div>
     <div class="cv-ticks" id="ticks" aria-hidden="true"></div>
+    <div id="gestures" class="cv-gestures" aria-label="原始帧对应手势"></div>
     <div class="cv-time-detail"><p id="map" aria-live="polite"></p><div class="cv-pair"><button id="prev-seam">上一剪接点</button><button id="next-seam">下一剪接点</button></div></div>
    </section>
    <section class="cv-data"><div class="cv-data-head"><div><h2>逐帧数值对比</h2><p class="cv-muted" id="compare"></p></div><div class="cv-pair"><button id="action" aria-pressed="true">动作 a</button><button id="state" aria-pressed="false">状态 s</button></div></div><div class="cv-tablegrid" id="tables"></div></section>

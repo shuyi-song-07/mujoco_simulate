@@ -1,6 +1,28 @@
 {
   "version": "papera-task-directory-relocation-v1",
   "baseline_commit": "e34c96f0768601fffa953ffb2bc7719fb931dfd0",
+  "xy_hold_declaration": {
+    "collection/h_frame_push_align/adapter.py": [
+      "b24eb583745bdee9e4e6ef09d5fc812fc38658d0eb96035d0ebabddfb0d7a60d",
+      "37ad0e7dfd0856603fac7121005efbd302e06678bbc6deefcde587b3a4679c08"
+    ],
+    "collection/push_r/adapter.py": [
+      "a02b3836da93ac047d59005e923a36fe89417d97d2b760fea49f388e8e7be11a",
+      "ce7d1e2afc203bab055e2fe8440d77ae8b52b7a6b025930f710e15c6dd15cf32"
+    ],
+    "collection/tray_to_platform/adapter.py": [
+      "6af3e2be12d971b198f9a32b99f608e51a66da0b9cde814518c9605b6c84a658",
+      "a99c13931e57ede1c9e86e0aa7b43b187df5288fdae2921a74185bf357a3c6ae"
+    ],
+    "simulation/mujoco/dual_arm/task_controller.py": [
+      "68f7dee06378cea9d6cf6f0f19357066c52457aa123d758f592788c0483655d8",
+      "9f7b3dc0905def369f72df3f8c2b20a30397c4d428bde37f0c9fae7df8488b3a"
+    ],
+    "common/layout.py": [
+      "6be798e5c97ad7fc7cfeabc2366302fbe6a676691e3cdf4a6c37c152f8e45a6b",
+      "f9d19e29047fa1b4895a8a82858101dd711e262b882d9214938cc3ea55df56ad"
+    ]
+  },
   "files": {
     "collection/cli.py": {
       "path": "collection/cli.py",
@@ -103,22 +125,22 @@
       "after_sha256": "4be37498a1f4e4a77a8afb145e4d729ed6fa8289d57bcc2ad673fa731fd1c0c4"
     },
     "collection/teleoperation/mediapipe/single-arm-app.js": {
-      "path": "collection/push_t/web/single-arm-app.js",
+      "path": "collection/common/web/single-arm-app.js",
       "before_sha256": "8267b95ec470ed856091325f9253b361759c4f7d7cffebcbded6e28e1aafd6ad",
       "after_sha256": "8267b95ec470ed856091325f9253b361759c4f7d7cffebcbded6e28e1aafd6ad"
     },
     "collection/teleoperation/mediapipe/single-arm-style.css": {
-      "path": "collection/push_t/web/single-arm-style.css",
+      "path": "collection/common/web/single-arm-style.css",
       "before_sha256": "6cbdfd8555a293cc67034378241438a1c72e03e75488166ff33595b9fc9a91ac",
       "after_sha256": "6cbdfd8555a293cc67034378241438a1c72e03e75488166ff33595b9fc9a91ac"
     },
     "collection/teleoperation/mediapipe/single-interaction-state.js": {
-      "path": "collection/push_t/web/single-interaction-state.js",
+      "path": "collection/common/web/single-interaction-state.js",
       "before_sha256": "c81f952f977b435c4323632e052f97fe36f110d8440b7a9d3c8879c88342c773",
       "after_sha256": "c81f952f977b435c4323632e052f97fe36f110d8440b7a9d3c8879c88342c773"
     },
     "collection/teleoperation/mediapipe/single-interaction-state.test.js": {
-      "path": "collection/push_t/web/single-interaction-state.test.js",
+      "path": "collection/common/web/single-interaction-state.test.js",
       "before_sha256": "1c6c885e767501d2c7d7b1a49bc939612368020bc48cfdda701f3e6d1ed8e637",
       "after_sha256": "1c6c885e767501d2c7d7b1a49bc939612368020bc48cfdda701f3e6d1ed8e637"
     },

@@ -1,3 +1,4 @@
+import {gestureMode, releasesBindingGuard} from "./gesture-modes.js";
 /** Category-gated gripper goals. The backend owns rate limiting and grasp safety. */
 export const RATE_CONTROL_PROTOCOL="gesture-rate-gripper-v3";
 const sides=["left","right"];
@@ -16,11 +17,6 @@ function hold(engine,reason) {
   if(widths.some(width=>!Number.isFinite(width)))return engine.pause("backend_state_unknown");
   return packet(engine,["HOLD","HOLD"],zeros(),widths,reason);
 }
-function category(hand,p) {
-  const threshold={ILoveYou:p.motion_score_min??.75,Closed_Fist:p.close_score_min??.8,Open_Palm:p.open_score_min??.55}[hand.gesture];
-  if(!Number.isFinite(hand.gesture_score)||threshold===undefined||hand.gesture_score<threshold)return "HOLD";
-  return {ILoveYou:"XY_HOLD",Closed_Fist:"Z_CLOSE",Open_Palm:"Z_OPEN"}[hand.gesture];
-}
 export function updateRate(engine,detections,now) {
   engine.lastUpdate=now;
   const m=engine.measurement,observed=sides.map(side=>m?.hands?.find(hand=>hand.bound_side===side));
@@ -38,9 +34,9 @@ export function updateRate(engine,detections,now) {
   if(engine.tracker.controlResumeRequired) {
     engine.tracker.controlResumeRequired=false;engine.resetGestureModes();return hold(engine,"tracking_recovered");
   }
-  const p=engine.gestureParameters,candidates=observed.map(hand=>category(hand,p));
+  const p=engine.gestureParameters,candidates=observed.map(hand=>gestureMode(hand,p));
   if(engine.tracker.palmBindingGuard) {
-    if(!candidates.every(mode=>mode==="XY_HOLD"||mode==="Z_CLOSE"))return hold(engine,"binding_complete");
+    if(!candidates.every(releasesBindingGuard))return hold(engine,"binding_complete");
     engine.tracker.palmBindingGuard=false;engine.resetGestureModes();
     return hold(engine,"binding_gesture_released");
   }

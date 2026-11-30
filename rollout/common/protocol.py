@@ -120,14 +120,19 @@ def verify_oblique_camera(episode, metadata, *, collection_union=None):
                     compatibility.append(copy.deepcopy(rule))
                     expected['source_files_sha256'][rule['path']] = rule['recorded_sha256']
                 rule = TRAY_OPEN_CONTROLLER_RENDER_COMPATIBILITY
-                if recorded_sources.get(rule['path']) != expected['source_files_sha256'].get(rule['path']):
+                live_controller = expected['source_files_sha256'].get(rule['path'])
+                if recorded_sources.get(rule['path']) != live_controller:
+                    followup = migration_reason(ROOT / rule['path'], rule['current_sha256'], live_controller)
                     if (config['task_binding'].get('task_id') != rule['task_id']
                             or config['scene'].get('initial_gripper', 'open') != rule['initial_gripper']
                             or config['scene'].get('push_alignment')
                             or recorded_sources.get(rule['path']) != rule['recorded_sha256']
-                            or expected['source_files_sha256'].get(rule['path']) != rule['current_sha256']):
+                            or (live_controller != rule['current_sha256'] and not followup)):
                         raise ValueError('Unreviewed rendering controller source change')
                     compatibility.append(copy.deepcopy(rule))
+                    if followup:
+                        compatibility.append({'rule': followup, 'path': rule['path'],
+                            'recorded_sha256': rule['current_sha256'], 'current_sha256': live_controller})
                     expected['source_files_sha256'][rule['path']] = rule['recorded_sha256']
                 payload = {key: value for key, value in expected.items() if key != 'identity_sha256'}
                 expected['identity_sha256'] = _digest(payload)
@@ -202,13 +207,12 @@ def load_scene_provenance(pack_dir, raw_root=None):
                     or metadata.get("action_units") != ["m", "m", "m", "rad", "rad", "rad", "m"]*len(layout.arm_order)):
                 raise ValueError("Frozen source state/action fields or units differ from the policy")
         if layout in (SINGLE, PICK):
-            policy, initial = ('push_locked_v1','closed') if layout == SINGLE else ('palm_fist_level_v2','open')
-            # Its camera definition and fixed-closed policy are intentionally
-            # not accepted by the dual-arm configuration parser. Preserve the
-            # hash-verified frozen task config; validate its explicit contract.
+            policies, initial = (('push_locked_v1','palm_fist_level_v2'),'closed') if layout == SINGLE else (('palm_fist_level_v2',),'open')
+            # The source configuration selects the gripper semantics even when tensor shapes match.
             config = copy.deepcopy(metadata['config'])
+            policy = config.get('gesture_control', {}).get('gripper_trigger_policy')
             if (schema_for(config) != layout or config.get('recording', {}).get('schema_version') != layout.version
-                    or config.get('gesture_control', {}).get('gripper_trigger_policy') != policy
+                    or policy not in policies or metadata.get('gripper_trigger_policy', policy) != policy
                     or config.get('scene', {}).get('initial_gripper') != initial
                     or config.get('task_binding') != manifest.get('task_binding')):
                 raise ValueError('Frozen single-arm configuration/schema mismatch')

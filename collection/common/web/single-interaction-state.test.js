@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SingleInteractionState,recordingButtons,continuousPacket,singleHandTelemetry,operationExplicitlyRejected} from './single-interaction-state.js';
+import {SingleInteractionState,recordingButtons,continuousPacket,singleHandTelemetry,singleTelemetry,operationExplicitlyRejected} from './single-interaction-state.js';
 const hand=(gesture='Open_Palm',label='right',u=.5,v=.5)=>({raw_label:label,bound_side:label,valid:true,identity_score:.99,gesture,gesture_score:.99,image_landmarks_21:Array.from({length:21},()=>[u,v,0]),invalid_reason:null});
 const measurement=(t,h=[hand()])=>({measurement_id:`sample-${t}`,capture_epoch_ms:t,accepted_recognition:true,hands:h});
 function tick(e,t,gesture='Open_Palm',label='right',u=.5,v=.5){return e.update(measurement(t,[hand(gesture,label,u,v)]),t+20);}
@@ -53,27 +53,56 @@ test('mirrored wrist movement follows the single-arm top view in all four direct
 });
 test('unknown gesture allows recenter without a jump; missing hand keeps identity',()=>{
   const e=new SingleInteractionState();bind(e);activate(e);tick(e,3700,'ILoveYou','right',.52,.52);
-  const hold=tick(e,3750,'None','right',.3,.3);assert.equal(hold.mode,'HOLD');assert.deepEqual(hold.delta,[0,0,0]);
-  let n;for(let t=3800;t<=4050;t+=50)n=tick(e,t,'ILoveYou','right',.5,.5);assert.deepEqual(n.delta,[0,0,0]);
+  const hold=tick(e,3750,'None','right',.45,.45);
+  assert.equal(hold.reason,'unknown_gesture');assert.deepEqual(hold.delta,[0,0,0]);
+  const telemetry=singleTelemetry(e,hold,{});
+  for(const fixedClosed of [true,false]) {
+    const packet=continuousPacket(hold,telemetry,fixedClosed);
+    assert.deepEqual(packet.interaction_modes,['HOLD']);assert.equal(packet.telemetry.control_mode,'IDLE');
+    assert.deepEqual(packet.release_intent,[false]);
+  }
+  let n;for(let t=3800;t<=4050;t+=50){
+    n=tick(e,t,'ILoveYou','right',.45,.45);assert.deepEqual(n.delta,[0,0,0]);
+    if(n.mode==='HOLD')assert.equal(singleTelemetry(e,n,{}).control_mode,'IDLE');
+  }
+  assert.equal(n.mode,'XY_HOLD');
   n=e.update(measurement(4100,[]),4120);assert.equal(n.canSendControl,false);assert.equal(e.boundLabel,'right');
-  n=tick(e,4150,'ILoveYou');assert.equal(n.mode,'HOLD');
+  assert.equal(singleTelemetry(e,n,{}).control_mode,'PAUSE');
+  n=tick(e,4150,'ILoveYou');assert.equal(n.mode,'HOLD');assert.equal(n.reason,'tracking_recovery');
 });
+test('loss during Z control rebuilds the wrist at its new location before motion resumes',()=>{
+  const e=new SingleInteractionState();
+  bind(e);
+  activate(e,'Closed_Fist');
+  const lost=e.update(measurement(3700,[]),3720);
+  assert.equal(continuousPacket(lost,{}),null);
+  assert.equal(singleTelemetry(e,lost,{}).control_mode,'PAUSE');
+  let firstActive;
+  for(let t=3750;t<=4500;t+=50) {
+    const next=tick(e,t,'Closed_Fist','right',.6,.65);
+    assert.deepEqual(next.delta,[0,0,0]);
+    if(next.mode==='Z_CLOSE' && !firstActive) firstActive=next;
+  }
+  assert.equal(firstActive.reason,'gesture_motion_baseline');
+  assert.ok(tick(e,4550,'Closed_Fist','right',.6,.63).delta[2]>0);
+});
+
 test('stale/repeated samples and manual pause cannot move the arm',()=>{
   const e=new SingleInteractionState();bind(e);activate(e);
   const stale=e.update(measurement(3700,[hand('ILoveYou')]),4000);assert.equal(stale.canSendControl,false);
   const repeated=tick(e,3700,'ILoveYou');assert.equal(repeated.canSendControl,false);
   e.setPaused(true);let n;for(let t=4050;t<4500;t+=50)n=tick(e,t,'Closed_Fist','right',.5,.4);assert.equal(n.canSendControl,false);assert.deepEqual(n.delta,[0,0,0]);
 });
-test('Push-T palm and fist give height-only motion with the gripper locked closed',()=>{
+test('palm and fist send height-only motion and explicit gripper intent',()=>{
   for(const gesture of ['Closed_Fist','Open_Palm']) {
     const e=new SingleInteractionState();bind(e);activate(e);let n;
     for(let t=3700;t<=4000;t+=50)n=tick(e,t,gesture);n=tick(e,4050,gesture,'right',.55,.48);
     assert.deepEqual(n.delta.slice(0,2),[0,0]);assert.ok(n.delta[2]>0);
-    const p=continuousPacket(n,{});assert.equal(p.interaction_modes.length,1);assert.deepEqual(p.widths_m,[0]);
+    const p=continuousPacket(n,{});assert.equal(p.interaction_modes.length,1);assert.equal(p.widths_m,undefined);
     assert.deepEqual(Object.keys(p.delta_task_m),['left']);assert.equal(p.release_intent[0],gesture==='Open_Palm');
   }
 });
-test('pick/place sends the gesture intent without a fixed width; Push-T sends zero',()=>{
+test('level control sends only the gesture intent; historical locked control also sends zero',()=>{
   const e=new SingleInteractionState();bind(e);
   const samples=[activate(e)];
   for(const [start,gesture] of [[3700,'Closed_Fist'],[4050,'Open_Palm'],[4400,'None']]) {
@@ -83,8 +112,8 @@ test('pick/place sends the gesture intent without a fixed width; Push-T sends ze
   }
   assert.deepEqual(samples.map(n=>n.mode),['XY_HOLD','Z_CLOSE','Z_OPEN','HOLD']);
   for(const next of samples) {
-    const pick=continuousPacket(next,{},'pick_place_variation');
-    const {widths_m,...push}=continuousPacket(next,{},'push_t');
+    const pick=continuousPacket(next,{});
+    const {widths_m,...push}=continuousPacket(next,{},true);
     assert.deepEqual(widths_m,[0]);
     assert.deepEqual(pick,push);
     assert.deepEqual(pick.interaction_modes,[next.mode]);

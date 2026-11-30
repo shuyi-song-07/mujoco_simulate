@@ -30,7 +30,7 @@ class SingleUIContractTests(unittest.TestCase):
         cls.fixture=json.loads(process.stdout);cls.config=get('push_t').config()
 
     def test_browser_operation_and_automatic_recovery_lifecycle(self):
-        result=subprocess.run([shutil.which('node'),'--test',str(ROOT/'collection/push_t/web/single-arm-app.test.js')],
+        result=subprocess.run([shutil.which('node'),'--test',str(ROOT/'collection/common/web/single-arm-app.test.js')],
             cwd=ROOT,capture_output=True,text=True,encoding='utf-8')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
@@ -45,7 +45,7 @@ class SingleUIContractTests(unittest.TestCase):
 
     def test_real_dispatch_queue_preserves_capture_time(self):
         process=subprocess.run([self.node,'--test',
-            str(ROOT/'collection/push_t/web/single-dispatch.test.js')],
+            str(ROOT/'collection/common/web/single-dispatch.test.js')],
             cwd=ROOT,capture_output=True,text=True,encoding='utf-8')
         self.assertEqual(process.returncode,0,process.stdout+process.stderr)
 
@@ -91,7 +91,7 @@ class SingleUIContractTests(unittest.TestCase):
 
     def test_actual_ui_fields_pass_python_admission_guard_and_controller(self):
         controller=SingleArmTaskController(self.config);guard=HandInputGuard(('left',));gate=CommandGate(self.config['control'])
-        accepted=[];recording_started=False;observed_pause=False;accepted_palm=False
+        accepted=[];recording_started=False;accepted_palm=False;holds=set()
         for row in self.fixture['packets']:
             p=row['packet'];clock=p['sentAt']+10
             if row['frame']>=self.fixture['startFrame'] and not recording_started:
@@ -103,16 +103,28 @@ class SingleUIContractTests(unittest.TestCase):
             if reason:controller.pause(reason);continue
             controller.update_telemetry(p['telemetry'])
             answer=controller.apply_command(p,now_ms=clock)
+            gesture_reason=p['telemetry']['pause_reason']
+            if gesture_reason in ('unknown_gesture','gesture_mode_confirmation'):
+                self.assertEqual(p['interaction_modes'],['HOLD'])
+                self.assertEqual(p['delta_task_m']['left'],[0,0,0])
+                self.assertTrue(answer['accepted'],answer['reason'])
+                self.assertFalse(controller.paused)
+                self.assertEqual(controller.mode_event_id,p['eventId'])
+                holds.add(gesture_reason)
             if answer['accepted']:
                 accepted.append(row['frame'])
                 self.assertTrue(p['telemetry']['hands']['left']['visible']);self.assertNotIn('right',p['telemetry']['hands'])
-                self.assertEqual(controller.action_vector_m()[-1],0.)
+                mode=p['interaction_modes'][0]
+                expected_goal=(controller.left.max_gripper_width_m if mode=='Z_OPEN' else
+                               0. if mode=='Z_CLOSE' else controller.left.gripper_command_width_m)
+                self.assertEqual(controller.left.gripper_goal_width_m,expected_goal)
                 accepted_palm|=p['interaction_modes']==['Z_OPEN']
             else:
                 self.assertEqual(p['interaction_modes'],['HOLD'],answer)
-                self.assertTrue(controller.paused);observed_pause=True
+                self.assertTrue(controller.paused)
             controller.step(1/60)
-        self.assertTrue(recording_started);self.assertTrue(observed_pause);self.assertTrue(accepted_palm)
+        self.assertEqual(holds,{'unknown_gesture','gesture_mode_confirmation'})
+        self.assertTrue(recording_started);self.assertTrue(accepted_palm)
         self.assertGreater(sum(i<self.fixture['startFrame'] for i in accepted),5)
         self.assertGreater(sum(i>=self.fixture['startFrame'] for i in accepted),20)
         self.assertGreater(max(accepted),self.fixture['endFrame']-5)

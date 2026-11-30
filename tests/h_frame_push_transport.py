@@ -194,6 +194,32 @@ class HFrameTransportTests(unittest.TestCase):
                     self.assertGreater(np.linalg.norm(c.arms[1-held].get_actual_pose()[0]-actual_before), .001)
                     self.assertFalse(c.paused)
 
+    def test_pre_declaration_task_bindings(self):
+        from common.layout import MANIFEST
+        from tasks.registry import get, validate_binding
+
+        transitions = json.loads(MANIFEST.read_text(encoding='utf-8'))['xy_hold_declaration']
+        for task_id in ('h_frame_push_align', 'push_r', 'tray_to_platform', 'push_t', 'pick_place_variation'):
+            with self.subTest(task_id=task_id):
+                binding = get(task_id).binding()
+                for path, (before, _) in transitions.items():
+                    if path in binding['sources']:
+                        binding['sources'][path] = before
+                self.assertEqual(validate_binding(binding, task_id).id, task_id)
+
+    def test_adapter_alone_selects_independent_xy_hold(self):
+        from unittest.mock import patch
+        from tasks.stages import stage_adapter
+
+        # Identical physical scene; only the task's collection declaration changes.
+        config = get(TASK).config()
+        adapter = stage_adapter(config, 'collection')
+        with patch.object(adapter, 'independent_xy_hold', False):
+            c = DualArmTaskController(config)
+            self.assertFalse(c.action_contract()['capabilities']['independent_xy_hold'])
+        c.reset(0)
+        self.assertTrue(c.action_contract()['capabilities']['independent_xy_hold'])
+
     def test_compiled_inheritance(self):
         old, new = [DualArmTaskController(recording_config(get(task))) for task in ('tray_to_platform', TASK)]
         verify_inheritance(old, new)

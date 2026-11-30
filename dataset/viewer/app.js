@@ -1,7 +1,7 @@
 (() => {
  'use strict';
  const el = id => document.getElementById(id), rawVideo = el('raw-video'), cutVideo = el('cut-video');
- let data=null, episode=0, raw=0, mode='raw', field='action', playing=false, loadId=0, playId=0, seams=[], animation=null;
+ let data=null, episode=0, raw=0, mode='raw', field='action', playing=false, loadId=0, playId=0, seams=[], animation=null, gestureViews=[];
  async function api(url) { const response=await fetch(url);const result=await response.json();if(!response.ok)throw Error(result.error || '读取失败');return result; }
  function error(exc) {stop();el('error').hidden=false;el('error').textContent=exc.message;}
  function stop() {
@@ -18,6 +18,33 @@
   });
  }
  const format = x => x===null ? '—' : x.toFixed(3);
+ function gestureTracks() {
+  el('gestures').replaceChildren();gestureViews=[];
+  for(const arm of data.arm_order) {
+   const name=data.arm_order.length===1?'控制手':arm==='left'?'左手':'右手';
+   const row=document.createElement('div'), header=document.createElement('div'), label=document.createElement('span'), badge=document.createElement('span');
+   row.className='cv-gesture-row';header.className='cv-gesture-header';label.textContent=name;badge.className='cv-gesture-badge';header.append(label,badge);
+   const track=document.createElement('div'), marker=document.createElement('i');track.className='cv-gesture-track';
+   track.tabIndex=0;track.setAttribute('role','slider');track.setAttribute('aria-label',name+'手势，按原始帧定位');track.setAttribute('aria-valuemin','1');track.setAttribute('aria-valuemax',data.rows.length);
+   for(const segment of FrameMetrics.gestureSegments(data.rows,arm)) {
+    const block=document.createElement('span');block.className='cv-gesture-segment';block.dataset.tone=segment.gesture.tone;
+    block.style.width=(100*(segment.end-segment.start)/data.rows.length)+'%';block.title=`${name} · 原始第 ${segment.start+1}–${segment.end} 帧 · ${segment.gesture.detail}`;
+    const text=document.createElement('span');text.textContent=segment.gesture.label;block.append(text);track.append(block);
+   }
+   marker.className='cv-gesture-marker';marker.setAttribute('aria-hidden','true');track.append(marker);
+   track.onclick=e=>{const bounds=track.getBoundingClientRect();stop();mode='raw';raw=Math.max(0,Math.min(data.rows.length-1,Math.floor((e.clientX-bounds.left)/bounds.width*data.rows.length)));render();};
+   track.onkeydown=e=>{const targets={ArrowLeft:raw-1,ArrowRight:raw+1,Home:0,End:data.rows.length-1};if(!(e.key in targets))return;e.preventDefault();stop();mode='raw';raw=Math.max(0,Math.min(data.rows.length-1,targets[e.key]));render();};
+   row.append(header,track);el('gestures').append(row);gestureViews.push({arm,name,badge,track,marker});
+  }
+ }
+ function renderGestures() {
+  for(const view of gestureViews) {
+   const gesture=FrameMetrics.gesture(data.rows[raw],view.arm);
+   view.badge.textContent=gesture.label;view.badge.dataset.tone=gesture.tone;view.badge.title=gesture.detail;
+   view.track.setAttribute('aria-valuenow',raw+1);view.track.setAttribute('aria-valuetext',`原始第 ${raw+1} 帧，${gesture.label}`);
+   view.marker.style.left=(100*(raw+.5)/data.rows.length)+'%';
+  }
+ }
  function tables() {
   const previous=FrameMetrics.predecessor(data.rows,data.frame_map,raw,mode), current=data.rows[raw];
   el('compare').textContent=previous===null ? `原始第 ${raw+1} 帧 · 无可比前帧` : `原始第 ${previous+1} 帧 → 第 ${raw+1} 帧`;
@@ -52,7 +79,7 @@
   el('prev-seam').disabled=!seams.some(n=>n<raw);el('next-seam').disabled=!seams.some(n=>n>raw);
   el('play').disabled=mode==='raw'&&!data.raw_available;
   if(seekMedia) {if(data.raw_available)seek(rawVideo,data.raw_start_s+(raw+.5)/data.fps);if(!removed)seek(cutVideo,(index+.5)/data.fps);}
-  tables();
+  renderGestures();tables();
  }
  function step(direction) {stop();if(mode==='raw')raw=Math.max(0,Math.min(data.rows.length-1,raw+direction));else{const index=data.frame_map.indexOf(raw);raw=data.frame_map[Math.max(0,Math.min(data.frame_map.length-1,index+direction))];}render();}
  function schedulePlayback(master) {
@@ -88,6 +115,7 @@
    for(let i=1;i<=data.rows.length;i++)if(i===data.rows.length||data.rows[i].keep!==data.rows[start].keep){const segment=document.createElement('span');segment.className=data.rows[start].keep?'keep':'cut';segment.style.flex=i-start;el('segments').append(segment);start=i;}
    el('kept-count').textContent=`保留 ${data.frame_map.length} 帧`;el('removed-count').textContent=`删除 ${data.rows.length-data.frame_map.length} 帧`;el('seek').max=data.rows.length-1;
    el('ticks').replaceChildren();for(const n of [1,Math.max(1,Math.round(data.rows.length/2)),data.rows.length]){const tick=document.createElement('span');tick.textContent=n+' 帧';el('ticks').append(tick);}
+   gestureTracks();
    if(data.raw_available)rawVideo.src=`/media/${episode}/raw`;cutVideo.src=`/media/${episode}/processed`;
    el('content').hidden=false;render();
   }catch(exc){if(request===loadId)error(exc);}

@@ -322,7 +322,7 @@ def paper_metadata(recorder, metadata):
                         version="edge-palm-confirmed-opening-v2",
                         interruption="trusted HOLD freezes travel and restarts incomplete confirmation; resume matching palm with fresh input; real loss/pause/expired stream cancels intent and baseline")
     schema = schema_for(c.config)
-    if schema == SINGLE:
+    if schema == SINGLE and c.config['gesture_control']['gripper_trigger_policy'] == 'push_locked_v1':
         from tasks.data_schema import descriptor
         result.update(**descriptor(schema), state_names=schema.state_names, action_names=schema.action_names,
             action_units=['m', 'm', 'm', 'rad', 'rad', 'rad', 'm'],
@@ -340,12 +340,12 @@ def paper_metadata(recorder, metadata):
             release_authorization_semantics={'version':'push-locked-no-release-v1',
                 'raw_intent':'v3 Z_OPEN flag denotes palm input only', 'authorization':'none; gripper locked closed'},
             policy_compatibility='Single S9/A7 Push-T with locked gripper; cannot load dual-arm checkpoints')
-    if schema == PICK:
+    if schema == PICK or (schema == SINGLE and c.config['gesture_control']['gripper_trigger_policy'] == LEVEL_TRIGGER_POLICY):
         from tasks.data_schema import descriptor
         result.update(**descriptor(schema), state_names=schema.state_names, action_names=schema.action_names,
             action_units=['m']*3+['rad']*3+['m'], state_units=['rad']*8+['m'], field_order='left_only',
             gripper_max_width_m=[float(c.left.max_gripper_width_m)],
-            policy_compatibility='S9 and base-frame metric A7 with continuous gripper width')
+            policy_compatibility=f'S9 and {c.action_contract()["coordinate_frame"]} metric A7 with continuous gripper width')
         for key, field in [('release_intent_contract','release_intent'), ('interaction_mode_contract','interaction_mode')]:
             result[key].update(names=['left.'+field],shape=[1],required_for_policy=False)
     if schema in (SINGLE, PICK):

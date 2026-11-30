@@ -24,6 +24,7 @@ collection/common/web/dual-gesture-worker.js
 collection/common/web/dual-interaction-state.js
 collection/common/web/dual-interaction-state.test.js
 collection/common/web/dual_arm.html
+collection/common/web/gesture-modes.js
 collection/common/web/gesture-hand-measurement.test.js
 collection/common/web/gesture-interaction-state.test.js
 collection/common/web/hand-measurement.js
@@ -34,6 +35,12 @@ collection/common/web/rate-interaction-state.js
 collection/common/web/rate-interaction-state.test.js
 collection/common/web/server.js
 collection/common/web/server.test.js
+collection/common/web/single-arm-app.js
+collection/common/web/single-arm-app.test.js
+collection/common/web/single-arm-style.css
+collection/common/web/single-dispatch.test.js
+collection/common/web/single-interaction-state.js
+collection/common/web/single-interaction-state.test.js
 collection/config.py
 collection/h_frame_push_align/__init__.py
 collection/h_frame_push_align/adapter.py
@@ -42,12 +49,6 @@ collection/push_r/__init__.py
 collection/push_r/adapter.py
 collection/push_t/__init__.py
 collection/push_t/adapter.py
-collection/push_t/web/hand-measurement.js
-collection/push_t/web/measurement-journal.js
-collection/push_t/web/single-arm-app.js
-collection/push_t/web/single-arm-style.css
-collection/push_t/web/single-interaction-state.js
-collection/push_t/web/single-interaction-state.test.js
 collection/push_t/web/single_arm.html
 collection/teleoperation/mediapipe/models/gesture_recognizer.task
 collection/teleoperation/mediapipe/node_modules/@mediapipe/tasks-vision/README.md
@@ -268,6 +269,7 @@ simulation/mujoco/dual_arm/task_metrics.py
 simulation/mujoco/dual_arm/task_scenes.py
 simulation/mujoco/dual_arm/task_states.py
 simulation/mujoco/single_arm/__init__.py
+simulation/mujoco/single_arm/base_controller.py
 simulation/mujoco/single_arm/task_controller.py
 tasks/__init__.py
 tasks/adapters/tray.py
@@ -290,6 +292,7 @@ tasks/push_t/assets/panda.xml
 tasks/push_t/assets/push_t_scene.xml
 tasks/push_t/evaluation.json
 tasks/push_t/scene.json
+tasks/push_t/controller.py
 tasks/push_t/scene.py
 tasks/push_t/success.py
 tasks/push_t/task.json

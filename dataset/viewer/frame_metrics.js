@@ -34,7 +34,28 @@
           a.train_sequence_id !== b.train_sequence_id))) return null;
     return previous;
   }
-  const api = {fields, compare, predecessor};
+  function gesture(row, arm) {
+    const record = row?.gestures?.[arm], category = record?.category;
+    if (typeof category !== 'string' || !category || !category.trim())
+      return {key:'missing', label:'未记录', tone:'missing', detail:'该帧没有手势类别记录'};
+    const names = {Open_Palm:'张掌', Closed_Fist:'握拳', ILoveYou:'ILoveYou',
+      Pointing_Up:'食指向上', Thumb_Up:'拇指向上', Thumb_Down:'拇指向下', Victory:'胜利手势', None:'未识别'};
+    const label = names[category] || category;
+    if (record.reason === 'measurement_unavailable_or_not_causal')
+      return {key:'unaligned:'+category, label:'未对齐', tone:'unaligned', detail:`记录：${label}；与本帧未对齐或已过期`};
+    const tone = {Open_Palm:'palm', Closed_Fist:'fist', ILoveYou:'ily', None:'unknown'}[category] || 'other';
+    return {key:category, label, tone, detail:`记录：${label}`};
+  }
+  function gestureSegments(rows, arm) {
+    const segments = [];
+    rows.forEach((row, index) => {
+      const current = gesture(row, arm), previous = segments.at(-1);
+      if (previous && previous.gesture.key === current.key) previous.end = index + 1;
+      else segments.push({start:index, end:index+1, gesture:current});
+    });
+    return segments;
+  }
+  const api = {fields, compare, predecessor, gesture, gestureSegments};
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.FrameMetrics = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

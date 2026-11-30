@@ -43,7 +43,9 @@ def capture(seconds=10, seed=731001, batch='frozen_v1', task='push_t', place=Fal
             began=time.monotonic()
             if i % 3 == 0 and not (place and c.task_state.value=="DONE"):
                 mode='XY_HOLD'
-                if task=='pick_place_variation' and 45<=i<135: mode='Z_CLOSE' if i<90 else 'Z_OPEN'
+                if 45<=i<135:
+                    opening_first=task=='push_t'
+                    mode='Z_OPEN' if (i<90)==opening_first else 'Z_CLOSE'
                 delta=[.0004 if mode=='XY_HOLD' and (100<i<160 or 350<i<410) else 0.,0.,0.]
                 if place:
                     mode,target,_=stages[int(np.searchsorted(ends,i/60,side='right'))]
@@ -58,7 +60,7 @@ def capture(seconds=10, seed=731001, batch='frozen_v1', task='push_t', place=Fal
                 now=time.time()*1000
                 p.update(session=rec.session,control_epoch=rec.control_epoch,sentAt=now,
                          interaction_modes=[mode],release_intent=[mode=='Z_OPEN'])
-                if task == 'push_t':
+                if rec.controller.fixed_closed_gripper:
                     p['widths_m'] = [0.]
                 else:
                     del p['widths_m']

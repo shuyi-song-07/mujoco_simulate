@@ -117,9 +117,57 @@ class SinglePushGuardTests(unittest.TestCase):
     def test_unknown_hold_cannot_continue_ik_target_advancement(self):
         c=SingleArmTaskController(self.config);p=packet(0);c.apply_command(p,now_ms=100010)
         p=packet(1,'HOLD');self.assertTrue(c.apply_command(p,now_ms=p['sentAt']+10)['accepted'])
-        self.assertTrue(c.paused);held=c.data.ctrl.copy()
+        self.assertFalse(c.paused);self.assertIsNone(c.pause_reason)
+        self.assertEqual(c.interaction_mode,'HOLD');self.assertEqual(c.mode_event_id,p['eventId'])
+        held=c.data.ctrl.copy()
         for _ in range(10):c.step(1/60)
         np.testing.assert_array_equal(c.data.ctrl,held)
+
+    def test_closed_reset_gripper_modes_recenter_and_loss_hold_last_issued_width(self):
+        c=SingleArmTaskController(self.config)
+        def send(i,mode):
+            p=packet(i,mode)
+            del p['widths_m']
+            p['delta_task_m']['left']=[0.,0.,0.]
+            accepted=c.apply_command(p,now_ms=p['sentAt']+10)
+            self.assertTrue(accepted['accepted'],accepted)
+            return accepted['physical_contact']
+        self.assertEqual(c.action_vector_m()[6],0.)
+        send(0,'Z_CLOSE')
+        c.step(.06)
+        send(1,'XY_HOLD')
+        self.assertEqual(c.left.gripper_command_width_m,0.)
+        current=send(2,'Z_OPEN')
+        self.assertTrue(current['release_intent']['left'])
+        self.assertFalse(current['release_executed']['left'])
+        c.step(.08)
+        opened=c.left.gripper_command_width_m
+        self.assertGreater(opened,0.)
+        send(3,'XY_HOLD')
+        c.step(.05)
+        self.assertEqual(c.left.gripper_command_width_m,opened)
+        send(4,'Z_CLOSE')
+        c.step(.02)
+        midway=c.left.gripper_command_width_m
+        self.assertGreater(midway,0.)
+        self.assertLess(midway,opened)
+        current=send(5,'HOLD')
+        self.assertFalse(c.paused)
+        self.assertEqual(current['gripper_goal_width_m']['left'],midway)
+        c.step(.1)
+        self.assertEqual(c.left.gripper_command_width_m,midway)
+        c.update_telemetry({'calibrated':True,'hands':{'left':{'visible':False}}})
+        c.step(.35)
+        self.assertEqual(c.pause_reason,'hand_lost')
+        self.assertEqual(c.left.gripper_command_width_m,midway)
+        before=c.left.command_position.copy()
+        send(6,'XY_HOLD')
+        self.assertFalse(c.paused)
+        np.testing.assert_array_equal(c.left.command_position,before)
+        self.assertEqual(c.left.gripper_command_width_m,midway)
+        c.reset(3)
+        self.assertEqual(c.left.gripper_command_width_m,0.)
+        self.assertEqual(c.left.gripper_goal_width_m,0.)
 
     def test_shared_mailbox_interruption_hook_stops_motion(self):
         c=SingleArmTaskController(self.config);p=packet(0);c.apply_command(p,now_ms=100010)

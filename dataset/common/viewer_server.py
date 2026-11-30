@@ -16,6 +16,23 @@ from .training_pack import within
 WEB = Path(__file__).resolve().parents[1] / 'viewer'
 
 
+def is_curated_export(manifest):
+    return (manifest.get('version') == 'papera-curated-export-collection-v1'
+            and manifest.get('pipeline_stage') == 'curated_export_collection')
+
+
+def recorded_gestures(row, arms):
+    """Expose observation-aligned records, never infer a gesture from robot actions."""
+    auxiliary = row.get('auxiliary')
+    auxiliary = auxiliary if isinstance(auxiliary, dict) else {}
+    result = {}
+    for arm in arms:
+        hand = auxiliary.get(arm)
+        hand = hand if isinstance(hand, dict) else {}
+        result[arm] = {key: hand.get(key) for key in ('category', 'reason')}
+    return result
+
+
 class ViewerStore:
     def __init__(self, root, raw_root=None):
         self.root = Path(root).resolve()
@@ -24,9 +41,20 @@ class ViewerStore:
         self.manifest_digest = hashlib.sha256(content).hexdigest()
         self.manifest = json.loads(content)
         m = self.manifest
-        if m.get('pipeline_stage') != 'training_pack' or not m.get('complete') or not m.get('episodes'):
+        self.curated_export = is_curated_export(m)
+        if (m.get('pipeline_stage') != 'training_pack' and not self.curated_export
+                or not m.get('complete') or not m.get('episodes')):
             raise ValueError('请选择构建完成的处理数据集；先运行 build 生成数据与视频')
         self.episodes = m['episodes']
+        if self.curated_export:
+            # Adapt only the viewer's in-memory fields; this is not a Training Pack conversion.
+            self.episodes = []
+            for ep in m['episodes']:
+                sources = [s for s in ep['video_sources'] if s['camera'] == 'oblique']
+                if len(sources) != 1:
+                    raise ValueError('剪辑导出必须明确提供一个 oblique 原片来源')
+                self.episodes.append({**ep, 'frames': ep['kept_frames'],
+                    'source_video': sources[0], 'processed_video': {'path': ep['cut_video_path']}})
         self.rows = {}
         self.validated = {}
 
@@ -55,6 +83,16 @@ class ViewerStore:
 
     def package_file(self, number, relative):
         ep = self.episode(number)
+        if self.curated_export:
+            path = within(self.root, relative)
+            if relative == ep['index_path']:
+                return self.check_file(path, {'sha256': ep['index_sha256'], 'size': path.stat().st_size})
+            if relative == ep['processed_video']['path']:
+                # This export format has no cut-video digest; do not fabricate one.
+                if not path.is_file():
+                    raise FileNotFoundError('剪辑导出的视频不存在')
+                return path
+            raise ValueError('剪辑导出未声明这个观看文件')
         matches = [f for f in ep['files'] if source_id(f['path']) == source_id(relative)]
         if len(matches) != 1:
             raise ValueError('数据文件没有版本校验记录')
@@ -107,9 +145,9 @@ class ViewerStore:
                 raise ValueError('保留帧数与数据集不一致')
             self.rows[number] = rows
         rows = self.rows[number]
-        return {'rows': [{k: row.get(k) for k in ('raw_frame_index', 'original_time_s', 'keep',
+        return {'rows': [{**{k: row.get(k) for k in ('raw_frame_index', 'original_time_s', 'keep',
                 'state_recorded', 'action_recorded', 'control_epoch', 'session', 'source_episode',
-                'train_sequence_id')} for row in rows],
+                'train_sequence_id')}, 'gestures': recorded_gestures(row, schema.arm_order)} for row in rows],
                 'frame_map': [r['raw_frame_index'] for r in rows if r['keep']],
                 'fps': ep['source_video']['fps'], 'raw_start_s': ep['source_video']['start_s'],
                 'raw_available': self.raw_video(number) is not None,

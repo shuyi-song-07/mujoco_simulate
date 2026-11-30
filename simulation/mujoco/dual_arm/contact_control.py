@@ -18,11 +18,12 @@ class ContactControl(RateGestureControlMixin, GestureControlMixin):
         self.c = controller
         # Collection and policy rollout share the task's contact interpretation.
         # Raw finger forces/contacts remain measured even for non-grasp tasks.
-        self.contact_semantics = 'grasp_transport'
+        adapter = None
         if controller.config.get('task_binding'):
             from tasks.stages import stage_adapter
             adapter = stage_adapter(controller.config, 'collection')
-            self.contact_semantics = getattr(adapter, 'contact_semantics', 'grasp_transport')
+        self.contact_semantics = getattr(adapter, 'contact_semantics', 'grasp_transport')
+        self.independent_xy_hold = getattr(adapter, 'independent_xy_hold', False) is True
         if self.contact_semantics not in {'grasp_transport', 'nonprehensile_push'}:
             raise ValueError('unsupported_task_contact_semantics')
         self.grasp_enabled = self.contact_semantics == 'grasp_transport'

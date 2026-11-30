@@ -188,6 +188,20 @@ class RolloutCollectionSourceTests(unittest.TestCase):
         self.assertTrue(any(r['rule'] == 'tray-open-reset-and-push-capability-metadata-only' for r in rules))
         self.assertEqual(proof['render_identity'], metadata['render_identity'])
 
+    def test_pre_declaration_tray_renderer(self):
+        from common.layout import MANIFEST
+        transitions = json.loads(MANIFEST.read_text(encoding='utf-8'))['xy_hold_declaration']
+        episode, metadata = self.audited_camera_source()
+        identity = metadata['render_identity']
+        for path, (before, _) in transitions.items():
+            if path in identity['source_files_sha256']:
+                identity['source_files_sha256'][path] = before
+        self.update_identity_digest(identity)
+        result = verify_oblique_camera(episode, metadata, collection_union=self.manifest['dataset_collection_compatibility'])
+        changes = result['compatibility']['source_compatibility']
+        self.assertIn('collection/tray_to_platform/adapter.py',
+                      {row['path'] for row in changes if row['rule'] == 'task-declared-independent-xy-hold'})
+
     def test_controller_compatibility_rejects_closed_initial_gripper(self):
         episode, metadata = self.audited_tray_controller_source()
         metadata['config']['scene']['initial_gripper'] = 'closed'

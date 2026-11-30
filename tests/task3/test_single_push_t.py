@@ -158,8 +158,11 @@ class SinglePushTTests(unittest.TestCase):
         np.testing.assert_allclose(data.qpos,c.data.qpos,atol=0,rtol=0)
         np.testing.assert_allclose(data.xpos[c.object_id],c.data.xpos[c.object_id],atol=1e-7)
 
-    def test_input_lock_and_invalid_actions(self):
-        c=SingleArmTaskController(self.config);ctrl=c.data.ctrl.copy()
+    def test_historical_input_lock_and_invalid_actions(self):
+        import copy
+        config=copy.deepcopy(self.config)
+        config['gesture_control']['gripper_trigger_policy']='push_locked_v1'
+        c=SingleArmTaskController(config);ctrl=c.data.ctrl.copy()
         a=c.action_vector_m();a[0]=np.nan
         self.assertFalse(c.apply_action(a)['accepted']);np.testing.assert_array_equal(c.data.ctrl,ctrl)
         a=c.action_vector_m();a[-1]=.1

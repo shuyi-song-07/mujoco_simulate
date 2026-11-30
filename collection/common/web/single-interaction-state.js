@@ -1,3 +1,4 @@
+import {gestureMode, releasesBindingGuard} from "./gesture-modes.js";
 /** One real hand and one real arm. No synthetic right-hand observations. */
 import {MeasurementJournal} from './measurement-journal.js';
 
@@ -72,10 +73,9 @@ export class SingleInteractionState {
     if(gap||this.lastWrist&&Math.hypot(...wrist.map((v,i)=>v-this.lastWrist[i]))>.2)this.interrupt('tracking_recovery');
     this.lastWrist=[...wrist];
     if(this.manualPaused) {this.resetMotion();this.reason='operator_pause';return this.output(hand,measurement);}
-    const map={ILoveYou:['XY_HOLD',p.motion_score_min],Closed_Fist:['Z_CLOSE',p.close_score_min],Open_Palm:['Z_OPEN',p.open_score_min]};
-    const rule=map[hand.gesture],candidate=rule&&hand.gesture_score>=rule[1]?rule[0]:'HOLD';
+    const candidate=gestureMode(hand,p);
     if(this.palmBindingGuard) {
-      if(!['XY_HOLD','Z_CLOSE'].includes(candidate)) {this.reason='binding_complete';return this.output(hand,measurement);}
+      if(!releasesBindingGuard(candidate)) {this.reason='binding_complete';return this.output(hand,measurement);}
       this.palmBindingGuard=false;this.interrupt('binding_gesture_released');
     }
     this.recoverySince??=now;this.recoveryCount++;
@@ -111,12 +111,12 @@ export class SingleInteractionState {
   }
 }
 
-export function continuousPacket(next,telemetry,taskId='push_t') {
+export function continuousPacket(next,telemetry,fixedClosed=false) {
   if(!next.canSendControl)return null;
   const packet={command:'continuous_input',control_protocol:'gesture-rate-gripper-v3',mode:next.mode==='XY_HOLD'?'XY':'Z',
     interaction_modes:[next.mode],delta_task_m:{left:[...next.delta]},release_intent:[next.mode==='Z_OPEN'],
     measurement_id:next.measurement.measurement_id,sentAt:next.measurement.capture_epoch_ms,telemetry};
-  if(taskId==='push_t')packet.widths_m=[0];
+  if(fixedClosed===true)packet.widths_m=[0];
   return packet;
 }
 
@@ -127,10 +127,16 @@ export function singleHandTelemetry(next) {
 }
 
 export function singleTelemetry(engine,next,diagnostic,speed=.7) {
+  let controlMode=next?.mode==='XY_HOLD'?'XY':'Z';
+  if(next?.mode==='HOLD') {
+    const neutralHold=next.canSendControl && !engine.manualPaused &&
+      (engine.reason==='unknown_gesture'||engine.reason==='gesture_mode_confirmation');
+    controlMode=neutralHold?'IDLE':'PAUSE';
+  }
   return {calibrated:Boolean(engine.boundLabel),
     calibration:{phase:engine.boundLabel?'READY':'BINDING',palm_binding_guard:engine.palmBindingGuard,bound_raw_label:engine.boundLabel},
     aperture_calibration:{phase:'NOT_REQUIRED',reason:'categorical_rate_control'},
-    control_mode:next?.mode==='XY_HOLD'?'XY':next?.mode==='HOLD'?'PAUSE':'Z',
+    control_mode:controlMode,
     mode:next?.mode??'HOLD',pause_reason:engine.reason,tracking_valid:Boolean(next?.hand?.valid),
     hands:singleHandTelemetry(next),operator_control:{motion_mapping:'incremental',motion_speed_scale:Number(speed)},
     recognition_result:diagnostic,recordable:Boolean(next?.canSendControl)};

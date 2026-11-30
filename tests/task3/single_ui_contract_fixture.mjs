@@ -2,7 +2,7 @@
 // No webcam is accessed and these records never claim to be human data.
 import {handMeasurement} from '../../collection/common/web/hand-measurement.js';
 import {SingleInteractionState,continuousPacket,singleTelemetry,createSingleJournal,logSingleControlResult}
-  from '../../collection/push_t/web/single-interaction-state.js';
+  from '../../collection/common/web/single-interaction-state.js';
 import {gestureResult} from './gesture_hand_fixture.mjs';
 import {readFileSync} from 'node:fs';
 import {createContext,runInContext} from 'node:vm';
@@ -17,7 +17,7 @@ const journal=createSingleJournal({clientId,send:async batch=>{
 Date.now=()=>now;
 // Execute the application's real pump, including its pre-stamping timestamp
 // decision. Rebuilding packets here would miss dispatch-time corruption.
-const app=readFileSync(new URL('../../collection/push_t/web/single-arm-app.js',import.meta.url),'utf8');
+const app=readFileSync(new URL('../../collection/common/web/single-arm-app.js',import.meta.url),'utf8');
 const transport=createContext({
   engine,clientId,sequence:0,connected:true,shutdown:false,packetFlight:false,
   eventQueue:[],latestInput:null,operation:null,operationError:'',

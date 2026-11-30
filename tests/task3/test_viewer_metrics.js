@@ -23,4 +23,24 @@ assert.equal(metrics.compare([0,0,0,0,0,0,0,Math.PI,.08],null,state[7]).current,
 assert.equal(metrics.compare([0,0,0,0,0,0,0,Math.PI,.08],null,state[8]).current,80);
 assert.equal(metrics.fields(['left_x','right_x'],'action','right')[0].index,1);
 assert.equal(metrics.compare([Infinity],null,fields[0]).current,null);
-console.log('Viewer frame metrics passed');
+const gestureRows = [
+ {keep:true, gestures:{left:{category:'Open_Palm'},right:{category:'Closed_Fist'}}},
+ {keep:false, gestures:{left:{category:'Open_Palm'},right:{category:'ILoveYou'}}},
+ {keep:true, gestures:{left:{category:'Open_Palm',reason:'measurement_unavailable_or_not_causal'}}},
+ {keep:true, gestures:{left:{category:'None'}}},
+ {keep:true, original_control_labels:{interaction_modes:{left:'Z_CLOSE'}}},
+];
+assert.equal(metrics.gesture(gestureRows[0],'left').label,'张掌');
+assert.equal(metrics.gesture(gestureRows[0],'right').label,'握拳');
+assert.equal(metrics.gesture(gestureRows[1],'right').label,'ILoveYou');
+assert.equal(metrics.gesture(gestureRows[2],'left').label,'未对齐');
+assert.match(metrics.gesture(gestureRows[2],'left').detail,/张掌/);
+assert.equal(metrics.gesture(gestureRows[3],'left').label,'未识别');
+assert.equal(metrics.gesture(gestureRows[4],'left').label,'未记录');
+assert.equal(metrics.gesture(gestureRows[0],'missing').label,'未记录');
+const segments=metrics.gestureSegments(gestureRows,'left');
+assert.deepEqual(segments.map(s=>[s.start,s.end,s.gesture.label]),[
+ [0,2,'张掌'],[2,3,'未对齐'],[3,4,'未识别'],[4,5,'未记录']
+]);
+assert.deepEqual(metrics.gestureSegments([],'left'),[]);
+console.log('Viewer frame metrics and gestures passed');

@@ -434,7 +434,7 @@ class DualArmTaskController:
                     if self.contact_control.rate_control:
                         # Advertised and frozen with the existing action contract.
                         # The XY + HOLD wire format is already validated per side.
-                        contract['capabilities']['independent_xy_hold'] = bool(self.config['scene'].get('push_alignment'))
+                        contract['capabilities']['independent_xy_hold'] = self.contact_control.independent_xy_hold
                         contract["release_intent_contract"]["meaning"] = "true exactly in Z_OPEN; free grippers open, physical grasp requires stable supported confirmation"
                         contract["policy_contract_version"] = "gesture-rate-mode-policy-v3"
                         contract["gripper_rate_contract"] = {"Z_OPEN": 1, "Z_CLOSE": -1, "XY_HOLD": 0, "HOLD": 0,

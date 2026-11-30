@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Paper A Task3 browser teleoperation",
   "scripts": {
-    "test": "node --test ../../common/web/*.test.js ../../push_t/web/*.test.js",
+    "test": "node --test ../../common/web/*.test.js",
     "start": "node server.js"
   },
   "keywords": [],

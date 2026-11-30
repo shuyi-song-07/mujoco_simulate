@@ -151,8 +151,8 @@ def reset(controller, object_position, yaw):
 
 
 def preflight(config, seeds, demonstration_seeds=(), engineering_seeds=()):
-    from simulation.mujoco.single_arm.task_controller import SingleArmTaskController
-    controller = SingleArmTaskController(config)
+    from tasks.push_t.controller import PushController
+    controller = PushController(config)
     cases=[]
     for seed in seeds:
         controller.reset(int(seed)); controller.step(.4)

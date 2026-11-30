@@ -245,7 +245,9 @@ def audit_hand_timeline(research, frozen):
     gesture = protocol == GESTURE_INTERFACE_VERSION
     rate = protocol == RATE_INTERFACE_VERSION
     pick = schema_for(frozen).version == 'single-panda-pick-v1'
-    push_locked = schema_for(frozen).version == 'single-panda-push-v1'
+    push = schema_for(frozen).version == 'single-panda-push-v1'
+    single = push or pick
+    push_locked = push and frozen.get('gripper_trigger_policy') == 'push_locked_v1'
     timing={'version':'guard-time-or-receipt-execution-bounds-v1','exact_checks':0,
             'bounded_checks':0,'uncertain_checks':0,'uncertain_events':[]}
     def check(ok,message):
@@ -256,6 +258,10 @@ def audit_hand_timeline(research, frozen):
     if configured in SUPPORTED_CONTROL_INTERFACES:
         check(protocol==configured, 'configured control protocol requires versioned intent metadata')
     if versioned:
+        if push:
+            check(frozen.get('gripper_trigger_policy') in ('push_locked_v1', LEVEL_TRIGGER_POLICY)
+                  and frozen['gripper_trigger_policy'] == (frozen.get('config') or {}).get('gesture_control', {}).get('gripper_trigger_policy'),
+                  'single push gripper policy missing or inconsistent')
         check(frozen.get('hand_supervision_version') == (RATE_SUPERVISION_VERSION if rate else GESTURE_SUPERVISION_VERSION if gesture else HAND_SUPERVISION_VERSION), 'frozen hand supervision version mismatch')
         level = rate and (frozen.get('config') or {}).get('gesture_control', {}).get('gripper_trigger_policy') == LEVEL_TRIGGER_POLICY
         check(frozen.get('confirmation_gate') == {'categorical_gesture':gesture or rate,'continuous_aperture':False,'release_intent':not level and not push_locked},
@@ -271,7 +277,7 @@ def audit_hand_timeline(research, frozen):
             check((frozen.get('pinch_mapping_contract') or {}).get('version') in ('anchored-piecewise-v1','anchored-piecewise-v2'),
                   'pinch takeover mapping contract missing')
         if rate and not push_locked:
-            expected_modes = ({**RATE_MODE_CONTRACT, 'names':['left.interaction_mode'], 'shape':[1], 'required_for_policy':False} if pick else RATE_MODE_CONTRACT)
+            expected_modes = ({**RATE_MODE_CONTRACT, 'names':['left.interaction_mode'], 'shape':[1], 'required_for_policy':False} if single else RATE_MODE_CONTRACT)
             check(frozen.get('interaction_mode_contract')==expected_modes,
                   'rate interaction mode policy contract missing or changed')
             trigger = (frozen.get('config') or {}).get('gesture_control', {}).get('gripper_trigger_policy', 'level_v1')
@@ -326,7 +332,7 @@ def audit_hand_timeline(research, frozen):
             check((frozen.get('config') or {}).get('gesture_control', {}).get('gripper_trigger_policy') == 'push_locked_v1', 'single push configured lock mismatch')
         contract = frozen.get('release_intent_contract') or {}
         check(contract.get('names') == [s+'.release_intent' for s in SIDES] and contract.get('shape') == [len(SIDES)]
-              and contract.get('type') == 'bool' and contract.get('required_for_policy') is (not (push_locked or pick)),
+              and contract.get('type') == 'bool' and contract.get('required_for_policy') is (not single),
               'separate release intent policy contract missing')
         timeline=frozen.get('intent_training_timeline')
         check(timeline==INTENT_TRAINING_TIMELINE and isinstance(timeline,dict)
@@ -367,7 +373,7 @@ def audit_hand_timeline(research, frozen):
                     check(mode_valid,'accepted interaction modes must be two supported modes')
                     adapter=result.get('interaction_mode_adapter')
                     if adapter is None:
-                        check(mode_valid and _request_modes_match(request, result, push_locked=(push_locked or pick)),
+                        check(mode_valid and _request_modes_match(request, result, push_locked=single),
                               'accepted interaction modes differ from request')
                     else:
                         check(not rate and isinstance(adapter,dict) and adapter.get('name')=='trusted_python_gesture_mode_defaults_v1'

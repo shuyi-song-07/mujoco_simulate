@@ -3,8 +3,8 @@ import { SingleInteractionState, recordingButtons, continuousPacket, singleTelem
   createSingleJournal, logSingleControlResult, operationExplicitlyRejected } from './single-interaction-state.js';
 
 const $=id=>document.getElementById(id),api='/api/dual';
-const taskId=document.documentElement?.dataset?.task || "push_t";
-const placement=taskId==="pick_place_variation";
+const taskId=document.documentElement.dataset.task;
+const completionText=document.documentElement.dataset.completion;
 const video=$('webcam'),canvas=$('output-canvas'),ctx=canvas.getContext('2d');
 const clientId=`single-${crypto.randomUUID()}`;
 const engine=new SingleInteractionState();
@@ -14,13 +14,12 @@ let lastDiagnostic=null,lastNext=null,lastResultAt=-Infinity,packetFlight=false,
 let operation=null,lastSaved=null,operationError='',shutdown=false,healthFlight=false,previewFlight=false;
 const eventQueue=[],views=['oblique','top','front'],previews={};
 const labels={oblique:'斜视 · 模型输入 oblique',top:'正上方 · XY 对准',front:'辅助侧视 · 高度'};
-const reasonText={binding_required:'请将唯一一只控制手张掌，完整留在内框内。',binding_in_progress:'保持张掌和手腕稳定，正在绑定。',binding_complete:'已绑定。先换为 I Love You 或握拳，解除绑定保护。',binding_gesture_released:'绑定完成，正在建立控制基准。',operator_pause:'手动暂停。可移动手回中；点击恢复后重新建立基准。',tracking_recovery:'正在确认连续可信的新画面，夹爪与移动目标保持。',gesture_mode_confirmation:'等待当前手势稳定。',gesture_motion_baseline:'已建立手腕基准，继续移动即可。',unknown_gesture:'未分配手势，保持不动；可以将手移回画面中央。',hand_lost:'控制手未可信识别，保持不动；完整入镜后恢复。',stale_recognition:'识别画面过期，保持不动。',out_of_order_measurement:'识别顺序异常，等待新画面。',camera_stalled:'摄像头识别中断，保持不动；画面恢复后自动建立新基准。',xy_motion:'I Love You：手腕控制 XY，夹爪保持闭合。',z_motion:'手腕上下控制 Z，夹爪保持闭合。',backend_session_changed:'仿真已重连，请重新张掌绑定。',scene_reset:'场景已更新，控制手恢复识别后自动建立新基准。'};
-if(placement){reasonText.xy_motion='手腕控制 XY，保持当前爪宽。';reasonText.z_motion='手腕控制高度，张掌打开、握拳闭合。';}
+const reasonText={binding_required:'请将唯一一只控制手张掌，完整留在内框内。',binding_in_progress:'保持张掌和手腕稳定，正在绑定。',binding_complete:'已绑定。先换为 I Love You 或握拳，解除绑定保护。',binding_gesture_released:'绑定完成，正在建立控制基准。',operator_pause:'手动暂停。可移动手回中；点击恢复后重新建立基准。',tracking_recovery:'正在确认连续可信的新画面，夹爪与移动目标保持。',gesture_mode_confirmation:'等待当前手势稳定。',gesture_motion_baseline:'已建立手腕基准，继续移动即可。',unknown_gesture:'未分配手势，保持不动；可以将手移回画面中央。',hand_lost:'控制手未可信识别，保持不动；完整入镜后恢复。',stale_recognition:'识别画面过期，保持不动。',out_of_order_measurement:'识别顺序异常，等待新画面。',camera_stalled:'摄像头识别中断，保持不动；画面恢复后自动建立新基准。',xy_motion:'I Love You：手腕控制 XY，保持当前爪宽。',z_motion:'手腕控制高度，张掌逐渐开爪、握拳逐渐闭爪。',backend_session_changed:'仿真已重连，请重新张掌绑定。',scene_reset:'场景已更新，控制手恢复识别后自动建立新基准。'};
 const gestureText={ILoveYou:'I Love You',Open_Palm:'张掌',Closed_Fist:'握拳',None:'未知手势'};
 
 function context() {return {camera:cameraSettings,display_mirrored:true,inference_mirrored:false,frame_crop:'none_in_application',
   hand_selection:'single_bound_raw_label',bound_raw_label:engine.boundLabel,arm_order:['left'],
-  control_protocol:'gesture-rate-gripper-v3',gripper_trigger_policy:placement?'palm_fist_level_v2':'push_locked_v1',
+  control_protocol:'gesture-rate-gripper-v3',gripper_trigger_policy:runtime.action_contract?.gripper_trigger_policy??null,
   filter_and_mapping:{...engine.parameters,motion_speed_scale:Number($('motion-speed').value)},
   config_hash:runtime.config_hash??null,model:'models/gesture_recognizer.task',delegate:'CPU'};}
 async function jsonRequest(path,body,timeout=5000) {
@@ -161,7 +160,7 @@ function render() {
   $('hand-interaction').textContent=reasonText[engine.reason]??engine.reason;
   const terminal=['DONE','FAIL'].includes(runtime.task_state);
   const titles={XY_HOLD:'XY 平移',Z_OPEN:'Z 升降',Z_CLOSE:'Z 升降',HOLD:'保持 / 等待'};
-  $('control-status-title').textContent=!connected?'等待连接':runtime.saving?'正在保存':terminal?(runtime.task_state==='DONE'?(placement?'放置完成':'推动完成'):'任务失败'):engine.manualPaused?'手动暂停':runtime.paused?'后端保持 / 等待':titles[lastNext?.mode??'HOLD'];
+  $('control-status-title').textContent=!connected?'等待连接':runtime.saving?'正在保存':terminal?(runtime.task_state==='DONE'?completionText:'任务失败'):engine.manualPaused?'手动暂停':runtime.paused?'后端保持 / 等待':titles[lastNext?.mode??'HOLD'];
   $('control-status').dataset.state=terminal?'complete':!connected?'waiting':engine.manualPaused?'paused':lastNext?.mode!=='HOLD'&&lastNext?.mode?'active':'waiting';
   if(connected)$('notice').textContent=terminal?'任务结束，请保存或放弃本轮；未录制练习请重置场景。':runtime.paused&&!engine.manualPaused&&runtime.pause_reason?(reasonText[runtime.pause_reason]??`后端暂停：${runtime.pause_reason}`):(reasonText[engine.reason]??engine.reason);
   $('control-recording-note').textContent=runtime.recording?'正在录制。请先保存成功、保存失败或放弃本轮，再结束采集。':lastSaved?'本轮数据已写入；并非退回“未录制练习”。':terminal?'这一轮未录制，无法事后保存为示范。':'';
@@ -223,7 +222,7 @@ function recognition(data) {
   $('camera-state').textContent=`后台识别 ${Math.round(data.inferenceMs)} ms · 结果年龄 ${Math.round(now-data.capturedAt)} ms`;
   if(connected&&!operation&&!runtime.saving&&!['DONE','FAIL'].includes(runtime.task_state)) {
     let packet;
-    if(next.canSendControl)packet=continuousPacket(next,telemetry(diagnostic),taskId);
+    if(next.canSendControl)packet=continuousPacket(next,telemetry(diagnostic),runtime.action_contract?.capabilities?.fixed_closed_gripper);
     else packet={command:next.hand?.valid?'telemetry':'pause',reason:next.reason,sentAt:Date.now(),telemetry:telemetry(diagnostic)};
     latestInput={...packet,session:runtime.session,control_epoch:runtime.control_epoch};void pump();
   }

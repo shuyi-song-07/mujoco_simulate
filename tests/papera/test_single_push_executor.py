@@ -27,8 +27,23 @@ class SinglePushExecutorTests(unittest.TestCase):
         self.assertEqual(result['accepted_target'][6],0.)
         self.assertEqual(len(result['actual_state']),9)
 
-    def test_open_width_is_projected_to_task_closed_constraint_and_logged(self):
-        c,e=self.controller,self.executor
+    def test_current_executor_applies_width_with_physical_rate_limits(self):
+        c=self.controller
+        target=c.action_vector_m().copy()
+        target[6]=.04
+        result=self.executor.apply(target)
+        self.assertTrue(result['accepted'])
+        self.assertFalse(result['projection']['fixed_closed_gripper'])
+        self.assertAlmostEqual(result['projected_target'][6],.04)
+        c.step(1/60)
+        self.assertGreater(c.action_vector_m()[6],0.)
+        self.assertLess(c.action_vector_m()[6],.04)
+
+    def test_historical_open_width_is_projected_to_closed_and_logged(self):
+        config=get('push_t').config()
+        config['gesture_control']['gripper_trigger_policy']='push_locked_v1'
+        c=create_controller(config)
+        e=create_policy_executor(c)
         target=c.action_vector_m().copy();target[6]=.04
         result=e.apply(target)
         self.assertTrue(result['accepted'],result)

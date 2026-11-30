@@ -5,3 +5,4 @@ from collection.common.adapters.dual_panda_v1 import (
 
 # Contact supplies pushing force, not permission to latch a rigid grasp.
 contact_semantics = 'nonprehensile_push'
+independent_xy_hold = True

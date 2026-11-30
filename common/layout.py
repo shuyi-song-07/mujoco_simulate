@@ -132,6 +132,10 @@ def migration_reason(path, old_hash, new_hash):
     p, relative = _relative(path)
     if relative is None: return None
     manifest = _manifest()
+    # The same teleop capability moved from scene inference to a task declaration.
+    pair = manifest.get('xy_hold_declaration', {}).get(relative)
+    if pair == [old_hash, new_hash] and p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == new_hash:
+        return 'task-declared-independent-xy-hold'
     for old, record in manifest['files'].items():
         if relative in (old, record['path']) and old_hash == record.get('before_sha256') and new_hash == record.get('after_sha256'):
             actual = source_path(p)
