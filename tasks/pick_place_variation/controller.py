@@ -51,7 +51,9 @@ class PickController(SingleArmController):
         self.paused=False;self.pause_reason=self.failure_reason=None
         self.interaction_mode='HOLD';self.mode_event_id=self.release_event=None
         self.hand_state={};self.telemetry={};self.metrics=DualArmMetrics()
-        self.success_monitor=PlateMonitor(self.config)
+        recording = self.config['recording']
+        self.live_tail = recording.get('success_tail_mode') == 'live_placement'
+        self.success_monitor = PlateMonitor(self.config, recording=recording)
         self.success_tail=self.last_action_result=self.last_gripper_event=None
         self.gripper_event=False; self._seen_event_ids=set();self._last_sent_at=-math.inf
         self._task_started_at=self._last_command_sim_time=None;self._physics_remainder=0.
@@ -114,7 +116,7 @@ class PickController(SingleArmController):
 
     def pause(self,reason='manual_pause',fail=False):
         tail = self.success_tail
-        if tail and tail['active']:
+        if tail and tail['active'] and not self.live_tail:
             if reason in ('task_done','command_timeout') and not fail:
                 return self._result(True, reason)
             tail['active'] = False
@@ -152,7 +154,7 @@ class PickController(SingleArmController):
         n=int((dt+self._physics_remainder)/self.model.opt.timestep+1e-9)
         self._physics_remainder=max(0.,self._physics_remainder+dt-n*self.model.opt.timestep)
         for _ in range(n):
-            if self.success_tail and self.success_tail['active'] and self.data.time >= self.success_tail['end_time'] - 1e-9:
+            if not self.live_tail and self.success_tail and self.success_tail['active'] and self.data.time >= self.success_tail['end_time'] - 1e-9:
                 self.success_tail['active'] = False
                 self.left.hold_gripper()
             if self.task_state != TaskState.DONE and self._last_command_sim_time is not None and self.data.time-self._last_command_sim_time>.25:
@@ -162,8 +164,16 @@ class PickController(SingleArmController):
         self.ee_speeds=[float(np.linalg.norm(self.left.get_actual_pose()[0]-old)/dt)]
         self._update_contacts()
         self.success_result=self.success_monitor.update(self)
+        if self.live_tail:
+            self.success_tail = self.success_monitor.live_tail.status
         if self.task_state not in (TaskState.DONE,TaskState.FAIL):
-            if self.success_result['success']:
+            if not np.isfinite(self.data.qpos).all() or self.data.xpos[self.object_id,2]<.35:
+                self.pause('object_fell_or_invalid_physics',fail=True)
+                self.success_tail = None
+            elif self.live_tail and self.success_result['success']:
+                self.task_state = TaskState.DONE
+                self.pause('task_done')
+            elif self.success_result['success']:
                 goal = max(self.left.gripper_command_width_m, self.left.gripper_goal_width_m)
                 self.task_state = TaskState.DONE
                 self.pause('task_done')
@@ -174,9 +184,7 @@ class PickController(SingleArmController):
                                      'source': 'accepted_opening_goal_at_done', 'interrupted_reason': None}
                 if seconds > 0:
                     self.left.set_gripper_width(goal)
-            elif not np.isfinite(self.data.qpos).all() or self.data.xpos[self.object_id,2]<.35:
-                self.pause('object_fell_or_invalid_physics',fail=True)
-            elif self.episode_timeout_enabled and self.task_elapsed_seconds>=self.config['evaluation']['max_episode_seconds']:
+            elif self.success_tail is None and self.episode_timeout_enabled and self.task_elapsed_seconds>=self.config['evaluation']['max_episode_seconds']:
                 self.pause('timeout',fail=True)
         return self.get_status()
 
@@ -185,7 +193,7 @@ class PickController(SingleArmController):
         v=self.data.qvel[self.object_dof_adr:self.object_dof_adr+6]
         return dict(task_id='pick_place_variation',task_mode='single_arm',arm_order=['left'],task_state=str(self.task_state),
             control_mode=str(self.control_mode),paused=self.paused,pause_reason=self.pause_reason,failure_reason=self.failure_reason,
-            success=self.task_state==TaskState.DONE,success_tail=self.success_tail,placement_evidence=self.success_result,
+            success=self.task_state==TaskState.DONE,success_tail=copy.deepcopy(self.success_tail),placement_evidence=self.success_result,
             task_elapsed_seconds=self.task_elapsed_seconds,episode_timeout_enabled=self.episode_timeout_enabled,
             gripper_latch='OPEN' if a.gripper_command_width_m>=a.max_gripper_width_m/2 else 'CLOSED',release_ready=False,
             physical_contact=self.contact_control.status(),contacts=copy.deepcopy(self.contacts),grippers={'left':a.gripper_status()},

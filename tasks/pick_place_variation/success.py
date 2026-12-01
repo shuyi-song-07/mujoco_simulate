@@ -1,12 +1,24 @@
 """Physical plate contact and stability, with separate released-success evidence."""
 import numpy as np
+from simulation.mujoco.common.recording_policy import LiveSuccessTail
 
 CRITERION='legacy_physical_plate_support_stable'
+LIVE_COLLECTION_CRITERION = 'plate_support_open60_live_tail_v1'
+
+def collection_criterion(recording):
+    mode = recording.get('success_tail_mode')
+    if mode == 'live_placement':
+        return LIVE_COLLECTION_CRITERION
+    return 'plate_support_open60_v1' if mode else CRITERION
+
 
 class PlateMonitor:
-    def __init__(self,config,*args,**kwargs):
+    def __init__(self,config,*args,recording=None,**kwargs):
         self.params=config['scene']['pick_place']
         self.since=self.released_since=None
+        self.criterion = collection_criterion(recording or {})
+        self.live_tail = (LiveSuccessTail(recording['post_success_seconds'])
+                          if self.criterion == LIVE_COLLECTION_CRITERION else None)
 
     def update(self,c):
         p=self.params; model,data=c.model,c.data
@@ -24,9 +36,19 @@ class PlateMonitor:
         self.released_since=(now if self.released_since is None else self.released_since) if stable and released else None
         good=lambda t:t is not None and now-t>=p['stable_seconds']-1e-9
         success=good(self.since) and str(c.task_state)!='FAIL'
+        opening_fraction = float(data.qpos[c.left.finger_qpos_indices].sum()) / c.left.max_gripper_width_m
+        if self.criterion != CRITERION:
+            success = success and opening_fraction >= 0.6
+        placement_time = None
+        if self.live_tail is not None:
+            success = self.live_tail.update(success, now,
+                                            failed=str(c.task_state) == 'FAIL')
+            if self.live_tail.status:
+                placement_time = self.live_tail.status['success_time']
         return dict(success=success,task_success=success,physical_success=success,terminal=success or str(c.task_state)=='FAIL',
             released_success=good(self.released_since),gripper_released=released,touching_plate=touch,on_plate=stable,
-            criterion=CRITERION,task_success_criterion=CRITERION,reason=c.failure_reason,
+            criterion=self.criterion,task_success_criterion=self.criterion,reason=c.failure_reason,
+            measured_open_fraction=opening_fraction,placement_time=placement_time,
             target_error={'xy_m':float(np.linalg.norm(data.geom_xpos[cube,:2]-data.geom_xpos[plate,:2])),'z_m':dz})
 
 def collection_success(contact_control,controller,*args):

@@ -126,6 +126,13 @@ test('DONE while recording enables manual save; never changes recording to pract
   assert.equal(state.recording,true);assert.equal(recordingButtons({...state,recording:false},true).record_save,false);
   assert.equal(recordingButtons(state,true,true).record_save,false);assert.equal(recordingButtons(state,false).record_save,false);
 });
+test('a single-arm success can be saved only after its one-second recording is sealed',()=>{
+  for (const task_state of ['PREGRASP','DONE']) {
+    const recording={recording:true,task_state,success_tail_pending:true,success_tail:{active:true,seconds:1}};
+    assert.equal(recordingButtons(recording,true).record_save,false);
+    assert.equal(recordingButtons({...recording,task_state:'DONE',success_tail_pending:false,episode_end:{tick:90}},true).record_save,true);
+  }
+});
 test('actual UI packet exposes visible for the backend and never fabricates another hand',()=>{
   const e=new SingleInteractionState();bind(e);const n=activate(e);
   const p=continuousPacket(n,{hands:singleHandTelemetry(n)});

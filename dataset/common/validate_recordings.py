@@ -340,6 +340,16 @@ def audit_hand_timeline(research, frozen):
               'release intent training must retain the raw confirmation timeline')
     elif frozen.get('control_interface_version') is not None:
         check(False, 'unsupported control interface version')
+    repeat_source = None
+    recording = frozen.get('config', {}).get('recording', {})
+    repeat_tail = recording.get('success_tail_mode') == 'repeat_success_frame'
+    end = frozen.get('episode_end') or {}
+    padded = 'repeat_source_tick' in end
+    copies = 0
+    row_metadata = {'source_line', 'tick', 'physics_tick', 'sim_time', 'frame_index', 'events', 'repeat_source_tick'}
+    source_payload = None
+    if padded:
+        check(repeat_tail, 'undeclared success frame padding')
     for event in research:
         kind=event.get('kind')
         if kind=='request_received' and isinstance(event.get('request'),dict):
@@ -478,6 +488,30 @@ def audit_hand_timeline(research, frozen):
                           'accepted action calibration differs from frozen episode')
                 executed[aid]=mid
         if kind!='control_frame':continue
+        if 'repeat_source_tick' in event:
+            check(repeat_tail and repeat_source is not None, 'repeated row has no preceding success')
+        if repeat_tail and (event['status'].get('task_state') == 'DONE' or (padded and repeat_source is not None)):
+            if repeat_source is None:
+                repeat_source = event
+                if padded:
+                    check(event['tick'] == end['repeat_source_tick'] == end['success']['tick'], 'success tick mismatch')
+                    source_payload = {k: v for k, v in event.items() if k not in row_metadata}
+            else:
+                check(event.get('repeat_source_tick') == repeat_source['tick'], 'invalid success frame repeat source')
+                copies += 1
+                if padded:
+                    check(event['tick'] == repeat_source['tick'] + copies, 'non-contiguous success copies')
+                    check({k: v for k, v in event.items() if k not in row_metadata} == source_payload,
+                          'repeated row payload differs from success')
+                    check(event.get('events') == [], 'repeated row contains a new input event')
+                    hz = frozen['config']['scene']['control_hz']
+                    expected_time = min(repeat_source['sim_time'] + copies / hz, end['simulation_time'])
+                    check(abs(event['sim_time'] - expected_time) < 1e-8, 'repeated row time mismatch')
+                for key in ('state', 'action', 'action_event_id', 'action_measurement_id', 'observation_measurement_id',
+                            'measurement_age_ms', 'hand_measurement_mask', 'hand_supervision_mask', 'control_labels'):
+                    check(event.get(key) == repeat_source.get(key), f'recorded repeat differs from success frame: {key}')
+                # Freshness belongs to the original measurement at the success tick.
+                event = {**event, 'wall_time_ms': repeat_source['wall_time_ms']}
         if versioned:
             audit_control_labels(event,frozen,control_sources,check)
         aid=event.get('action_event_id');mid=event.get('action_measurement_id')
@@ -505,6 +539,14 @@ def audit_hand_timeline(research, frozen):
                     matches=[h for h in m['hands'] if h.get('bound_side')==side and h.get('valid') is True]
                     check(not valid or len(matches)==1,'mask claims missing or ambiguous hand valid')
         if event.get('frame_index') is not None:coverage+=all(supervision.values())
+    if padded:
+        seconds = recording['post_success_seconds']
+        hz = frozen['config']['scene']['control_hz']
+        check(repeat_source is not None and copies == end.get('repeat_control_ticks') == int(np.ceil(seconds * hz - 1e-9)),
+              'incomplete success frame padding')
+        check(end['tick'] == end['repeat_source_tick'] + copies
+              and abs(end['simulation_time'] - end['success']['simulation_time'] - seconds) < 1e-8,
+              'invalid success padding boundary')
     return errors,{'measurements':len(measurements),'supervision_frames':coverage,'hand_freshness_audit':timing,
                   'control_interface_version':frozen.get('control_interface_version'),
                   'intent_source_events':len(control_sources)}

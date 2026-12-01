@@ -1,4 +1,4 @@
-"""Dataset-era single Panda scene and seeded reachable cube/plate layouts."""
+"""Single Panda scene with seeded layouts and a gripper-aligned red cube."""
 from pathlib import Path
 from types import SimpleNamespace
 import mujoco
@@ -41,6 +41,12 @@ class Layout(LayoutSampler):
         self.cube_geom_id=model.geom('object_geom').id
         self.target_plate_id=model.body('target').id
         self.hand_id=model.body('left_hand').id
+        home=mujoco.MjData(model)
+        home.qpos[:7]=config['scene']['home_qpos']
+        mujoco.mj_forward(model,home)
+        rotation=home.xmat[self.hand_id].reshape(3,3)
+        # Align the tabletop cube with the home hand's horizontal axes.
+        self.initial_cube_yaw=float(np.arctan2(rotation[1,0],rotation[0,0]))
         self.distractor_ids=[model.body(n).id for n in DISTRACTOR_NAMES]
         self.initial_target_z=float(config['scene']['target_position'][2])
         self.args=SimpleNamespace(**config['scene']['randomization'],task_mode='pick_place',table_top_z=.4,

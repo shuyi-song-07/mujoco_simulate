@@ -137,7 +137,7 @@ function updateButtons() {
       && runtime.contacts[`${s}_fingers`].every(v => v === false));
   const startWidthsReady = freeLevelStart || (!levelTriggeredGrippers()
     && ["left","right"].every(s => runtime.grippers?.[s]?.command_width_m >= .079));
-  const successFinishing = runtime.recording && runtime.task_state === "DONE" && !runtime.episode_end && runtime.success_tail?.seconds > 0;
+  const successFinishing = runtime.success_tail_pending;
   for (const button of document.querySelectorAll("[data-command]")) {
     const command = button.dataset.command;
     const cannotStart = engine.continuous ? (recording || !engine.tracker.calibrated || (!rateGestures()&&engine.apertureCalibration.phase !== "READY") || runtime.task_state !== "PREGRASP" || !startWidthsReady || runtime.config?.recording?.schema_version !== "task3-papera-v2") : recording || !engine.tracker.calibrated || (!["PREGRASP", "DONE", "FAIL"].includes(runtime.task_state)) || (runtime.task_state === "PREGRASP" && engine.gripperLatch !== "OPEN");
@@ -146,7 +146,7 @@ function updateButtons() {
       : transportFrozen ? "控制通道正在恢复，等待连接确认。"
       : saving ? "正在保存和生成视频，完成后按钮恢复。"
       : pendingOperation ? "上一项操作正在等待仿真确认。"
-      : successFinishing && ["record_save", "record_failure"].includes(command) ? "正在记录成功后的开爪收尾，结束后即可保存。"
+      : successFinishing && ["record_save", "record_failure"].includes(command) ? "正在记录成功后的收尾，结束后即可保存。"
       : ["record_save", "record_failure", "record_discard"].includes(command) && !recording ? "本轮未录制，无法保存或放弃录制；请重置场景，再点击开始录制。"
       : command === "record_save" && runtime.task_state !== "DONE" ? "任务尚未判定成功；录制中仍可保存失败或放弃本轮。"
       : ["reset", "record_stop"].includes(command) && recording ? "请先保存或放弃正在录制的本轮。"
@@ -520,7 +520,7 @@ function renderControlStatus() {
     notice(status.detail,["active","complete"].includes(status.state));
     $("control-recording-note").hidden=!connected;
     $("control-recording-note").textContent=runtime.saving?"正在按录制配置从物理快照生成视频，请等待完成。":runtime.recording
-      ?runtime.episode_end?"成功放置已确认：本条记录已截止并暂停，等待保存成功或失败；保存前会收齐截止时刻之前的人手日志。":"保留完整 30 Hz 原始物理时间轴，人手测量独立记录；训练过滤另行派生。"
+      ?runtime.episode_end?"本条录制已截止，等待保存。保存前会收齐截止时刻之前的人手日志。":"保留完整 30 Hz 原始物理时间轴，人手测量独立记录；训练过滤另行派生。"
       :["DONE","FAIL"].includes(runtime.task_state)
         ?"练习已结束 · 本轮未录制，无法保存为示范。请点击“重置场景”，再点击“开始录制”后操作。"
         :"当前为练习，本轮未录制。请在操作前点击“开始录制”；每次保存或放弃后，新场景都需重新开始录制。";
@@ -781,11 +781,14 @@ function continuousControlStatus() {
   if (runtime.diagnostics?.error || runtime.diagnostics?.dropped || runtime.research_log_dropped) return {title:"日志异常",detail:"诊断或原始研究日志出现丢弃或写入错误。请暂停并保留当前记录，查看高级诊断。",state:"paused"};
   if(runtime.task_state==="FAIL")return {title:"本轮失败 · 保持夹爪",detail:labels[runtime.failure_reason]??failureLabels[runtime.failure_reason]??runtime.failure_reason,state:"paused"};
   if(runtime.saving)return {title:"正在保存",detail:`正在从物理快照生成 ${(runtime.config?.recording?.cameras??["oblique"]).join(" / ")} 视频，请等待保存确认。`,state:"waiting"};
+  if(runtime.success_tail_pending)return {title:"收尾录制中",detail:"正在记录最后的真实动作，录满后可以保存。",state:"waiting"};
   if(runtime.task_state==="DONE") {
-    if(runtime.recording && !runtime.episode_end && runtime.success_tail?.seconds > 0)return {title:"放置成功 · 记录开爪收尾",detail:`成功已确认，再记录 ${runtime.success_tail.seconds} 秒；机械臂位置保持，只继续已确认的开爪动作。结束后保存按钮恢复。`,state:"waiting"};
-    if(!runtime.recording)return {title:"练习放置完成",detail:"真实接触、支撑和目标条件已满足；本轮未录制，无法保存为示范。请点击“重置 · 下一摆放”，再点击“开始录制”后操作。",state:"complete"};
-    if(pendingOperation)return {title:"放置完成 · 等待操作确认",detail:"本轮已录制，上一项操作仍在等待仿真确认；确认后再选择保存。",state:"waiting"};
-    if(transportFrozen)return {title:"放置完成 · 控制通道恢复中",detail:"本轮已录制，正在确认连接；恢复后可保存，请勿重复提交。",state:"waiting"};
+    const pushing = runtime.physical_contact?.contact_semantics === "nonprehensile_push";
+    const completed = pushing ? "推动完成" : "放置完成";
+    if(!runtime.recording)return {title:`练习${completed}`,detail:"真实接触、支撑和目标条件已满足；本轮未录制，无法保存为示范。请点击“重置 · 下一摆放”，再点击“开始录制”后操作。",state:"complete"};
+    if(pendingOperation)return {title:`${completed} · 等待操作确认`,detail:"本轮已录制，上一项操作仍在等待仿真确认；确认后再选择保存。",state:"waiting"};
+    if(transportFrozen)return {title:`${completed} · 控制通道恢复中`,detail:"本轮已录制，正在确认连接；恢复后可保存，请勿重复提交。",state:"waiting"};
+    if(pushing)return {title:"推动完成 · 待保存",detail:"本轮已完成，可以保存。",state:"complete"};
     return {title:"放置完成",detail:"真实接触、支撑和目标条件已满足，本轮已录制，可以保存本轮。",state:"complete"};
   }
   if(!stream)return {title:"启动本机摄像头",detail:gestureV3?"双掌保持 2 秒绑定，无需捏合标定。绑定后双手先换 I Love You 或握拳，解除绑定张掌保护。":"双掌保持 2 秒绑定，随后按提示分别标定舒适闭合和张开。",state:"waiting"};
@@ -906,7 +909,7 @@ function renderContinuousState() {
   $("mode").textContent=output.mode;
   const pushLabels=runtime.physical_contact?.contact_semantics==="nonprehensile_push"?
     {PREGRASP:"接近待推",PARTIAL_CONTACT:"推动接触 · 两臂独立"}:{};
-  $("task-state").textContent=pushLabels[runtime.task_state]??(runtime.task_state==="PARTIAL_CONTACT"?"单侧/部分接触":tasks[runtime.task_state]??runtime.task_state);
+  $("task-state").textContent=runtime.success_tail_pending?"收尾录制中":pushLabels[runtime.task_state]??(runtime.task_state==="PARTIAL_CONTACT"?"单侧/部分接触":tasks[runtime.task_state]??runtime.task_state);
   $("gripper").textContent=edgeTriggeredGrippers()?"掌↔拳切换开合":rateGestures()?"张掌开 / 握拳闭":"连续开合 / 抓持保持";
   $("mode-label").textContent="当前移动模式";
   $("recording-state").textContent=runtime.saving?"保存中":runtime.recording?`${runtime.episode_end?"已截止 · 待保存":"录制中"} · ${runtime.frames} 帧`:"练习 · 未录制";

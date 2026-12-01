@@ -2,7 +2,8 @@
   "cameras": ["oblique"],
   "post_success_seconds": 0.7,
   "_help": {
-    "post_success_seconds": "成功判定后的收尾时长，单位仿真秒，范围0～2，默认0.5（约15个30Hz采样间隔）。机械臂保持位置，只继续已接受的开爪目标，按原速度执行；不新增开爪授权、不保证全开。显式暂停或物理故障中止开爪。收尾末端作为视频、机器人和本条人手日志共同截止时间。0表示成功时立即截止。",
+    "success_tail_mode": "每个任务在 collection/<task_id>/recording.json 声明收尾模式。推动定格可参考 collection/push_t/recording.json，抓放实录可参考 collection/pick_place_variation/recording.json。三种模式及可复制的声明见 collection/config.py 的 recording_config 函数。",
+    "post_success_seconds": "各任务共用的默认收尾时长，单位为仿真秒，范围 0 到 2。任务在 collection/<task_id>/recording.json 选择收尾模式，可用同名参数覆盖此时长。0 表示成功即截止。",
     "cameras": "新采集保存时生成的视频，正式默认仅 oblique（640×480、30fps，唯一录制与模型输入视角）。当前网页显示 top/front/oblique 三路（一主画面+两辅助，可切换主视图）；保留自动模式XY看top、Z看front，也可手动选择oblique。当前页面的斜视（side）统一使用 oblique 命名，top/front 只辅助观察、不录制。只影响保存渲染量，不改变物理快照、State/Action、控制或手势日志。旧记录始终使用各自冻结配置。"
   }
 }

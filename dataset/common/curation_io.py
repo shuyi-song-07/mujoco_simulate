@@ -390,7 +390,31 @@ def _decode_video(path: Path) -> dict:
     return result
 
 
-def check_video_source(source: dict) -> dict:
+def check_identical_video_tail(path, times):
+    if len(times) < 2:
+        return
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        container.seek(int(times[0] / stream.time_base), stream=stream)
+        reference = None
+        count = 0
+        for frame in container.decode(stream):
+            moment = float(frame.pts * frame.time_base)
+            if moment < times[0] - 1e-4:
+                continue
+            if moment > times[-1] + 1e-4:
+                break
+            pixels = frame.to_ndarray(format='rgb24')
+            if reference is None:
+                reference = pixels
+            elif not np.array_equal(pixels, reference):
+                raise ValueError('Decoded success frame copies differ')
+            count += 1
+        if count != len(times):
+            raise ValueError('Missing repeated video frames')
+
+
+def check_video_source(source: dict, repeat_start=None) -> dict:
     """Decode a complete shared file, then verify only this indexed episode span."""
     result = {**source, "path": str(source["path"]), "verified": False, "errors": []}
     try:
@@ -410,6 +434,8 @@ def check_video_source(source: dict) -> dict:
             raise ValueError(f"Indexed video duration/frame count mismatch: {len(selected)} expected {count}")
         if not np.allclose(selected - start, np.arange(count) / fps, atol=.001, rtol=0):
             raise ValueError("Indexed video PTS do not match episode frame clock")
+        if repeat_start is not None:
+            check_identical_video_tail(source['path'], selected[repeat_start:])
         result["verified"] = True
     except Exception as exc:
         result["errors"].append(f"{type(exc).__name__}: {exc}")
@@ -444,6 +470,7 @@ def audit_episode(episode: dict, check_videos: bool = True) -> dict:
             warnings.append("historical_derived_label: " + message)
         else:
             check(False, "hand_timeline: " + message)
+    repeat_start = None
     metrics = {"raw_frames": len(episode["frames"]), "control_rows": len(episode["controls"]),
         "measurement_rows": len(episode["measurements"]),
         "quality_review": m.get("quality_review", "pending"), "outcome": m.get("outcome"),
@@ -546,6 +573,38 @@ def audit_episode(episode: dict, check_videos: bool = True) -> dict:
             check(np.isfinite(row["state"]).all() and len(row["state"]) == state_dim(), "control_state_invalid")
             check(np.isfinite(row["action"]).all() and len(row["action"]) == action_dim(), "control_action_invalid")
         terminal, ts = episode["terminal"], episode["terminal_snapshot"]
+        end = m.get('episode_end') or {}
+        recording = m.get('config', {}).get('recording', {})
+        if end and recording.get('success_tail_mode') == 'live_placement':
+            start = end['success']
+            live = [row for row in controls if row['tick'] >= start['tick']]
+            scene = m['config']['scene']
+            max_tick_interval = 1 / scene['control_hz'] + scene['timestep']
+            seconds = recording['post_success_seconds']
+            elapsed = end['simulation_time'] - start['simulation_time']
+            check(seconds - 1e-8 <= elapsed <= seconds + max_tick_interval + 1e-8,
+                  'live_tail_duration_mismatch')
+            check(live and len(live) == end['tick'] - start['tick'] + 1
+                  and all(row['tick'] == start['tick'] + i for i, row in enumerate(live))
+                  and abs(live[0]['sim_time'] - start['simulation_time']) < 1e-8
+                  and abs(live[-1]['sim_time'] - end['simulation_time']) < 1e-8,
+                  'incomplete_live_tail')
+            check(live and all(row['status'].get('task_state') != 'DONE' for row in live[:-1])
+                  and live[-1]['status'].get('task_state') == 'DONE', 'live_success_boundary_mismatch')
+        if 'repeat_source_tick' in end:
+            selected = [j for j, frame in enumerate(frames) if frame['tick'] >= end['repeat_source_tick']]
+            if selected:
+                repeat_start = selected[0]
+                for key in snap.keys() - {'time'}:
+                    check(key in ts and np.all(snap[key][repeat_start:] == ts[key]),
+                          f'repeated_snapshot_differs:{key}')
+            seconds = m['config']['recording']['post_success_seconds']
+            count = sum('repeat_source_tick' in frame for frame in frames)
+            nominal = seconds * m['config']['recording']['fps']
+            check(math.floor(nominal + 1e-9) <= count <= math.ceil(nominal - 1e-9),
+                  'incorrect_repeated_image_count')
+            check(terminal.get('episode_end') == end and entry.get('episode_end') == end,
+                  'inconsistent_success_padding_boundary')
         if not engineering:
             check(terminal["status"]["task_state"] == "DONE" and terminal["status"].get("success") is True, "successful_terminal_state_missing")
         check(terminal.get("outcome") == expected_outcome and terminal.get("last_raw_frame") == n-1, "terminal_episode_identity_mismatch")
@@ -569,7 +628,7 @@ def audit_episode(episode: dict, check_videos: bool = True) -> dict:
     if m.get("quality_review") != "passed":
         warnings.append("human_quality_review_pending; structural verification does not approve training")
     if check_videos:
-        video_checks = [check_video_source(source) for source in episode["video_sources"]]
+        video_checks = [check_video_source(source, repeat_start) for source in episode["video_sources"]]
         for video in video_checks:
             for message in video["errors"]:
                 check(False, f"video:{video['camera']}:{message}")

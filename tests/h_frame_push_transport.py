@@ -58,7 +58,10 @@ def verify_inheritance(old, new):
         np.testing.assert_array_equal(getattr(old.model, field), getattr(new.model, field))
     assert old.model.opt.timestep == new.model.opt.timestep
     assert old.config['scene']['control_hz'] == new.config['scene']['control_hz']
-    assert old.config['recording'] == new.config['recording']
+    # Capture duration and tail mode are chosen per task; compare the shared recording format.
+    tail_fields = {'post_success_seconds', 'success_tail_mode'}
+    assert ({k: v for k, v in old.config['recording'].items() if k not in tail_fields}
+            == {k: v for k, v in new.config['recording'].items() if k not in tail_fields})
     assert old.config['task_binding']['schema'] == new.config['task_binding']['schema']
     assert training_camera_spec(old.config) == training_camera_spec(new.config)
     cameras = []

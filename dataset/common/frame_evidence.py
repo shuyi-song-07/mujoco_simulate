@@ -799,6 +799,9 @@ def build_frame_evidence(episode, config):
                        'missing_frozen_sampling_contract' if missing_sampling else
                        'unsupported_frozen_sampling_contract' if not sampling_valid else None)
     raw_controls, frames = episode.get('controls', []), episode.get('frames', [])
+    repeat_source = None
+    if metadata.get('config', {}).get('recording', {}).get('success_tail_mode') == 'repeat_success_frame':
+        repeat_source = next((row for row in raw_controls if _dict(row.get('status')).get('task_state') == 'DONE'), None)
     accepted = episode.get('accepted_events', {})
     from dataset.task3.event_continuity import enabled as continuity_enabled
     events, warnings = _request_events(episode, execution_evidence=continuity_enabled(cfg))
@@ -934,6 +937,9 @@ def build_frame_evidence(episode, config):
             previous_control_line = line
     rows = []; previous_ci = -1; previous_line = 0
     for fi, frame in enumerate(frames):
+        hand_frame = frame
+        if repeat_source is not None and frame.get('repeat_source_tick') == repeat_source.get('tick'):
+            hand_frame = repeat_source
         ci = image_controls.get(fi); line = _line(frame)
         if ci is None:
             facts = _physics(frame, _snapshot(episode.get('snapshots', {}), fi), metadata, None, physical_cfg)
@@ -1011,7 +1017,7 @@ def build_frame_evidence(episode, config):
             'robot_phase': _robot_phase(frame, facts['motion']['moving']),
             'status_summary': {'paused': status.get('paused'), 'pause_reason': status.get('pause_reason'),
                 'task_state': status.get('task_state'), 'hand_measurement_mask': frame.get('hand_measurement_mask')},
-            'auxiliary': _auxiliary(frame, episode.get('measurements', {}), auxiliary_cfg,
+            'auxiliary': _auxiliary(hand_frame, episode.get('measurements', {}), auxiliary_cfg,
                                     episode.get('measurement_sources')),
             'source_refs': {'observation_measurement_id': frame.get('observation_measurement_id'),
                 'action_measurement_id': frame.get('action_measurement_id'), 'action_event_id': frame.get('action_event_id'),

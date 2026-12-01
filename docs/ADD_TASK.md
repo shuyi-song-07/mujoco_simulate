@@ -37,6 +37,12 @@ Copy-Item tasks/tray_to_platform/evaluation.json tasks/new_task/evaluation.json
 
 Registry 实现是 `tasks/registry.py`，扫描 `tasks/*/task.json`。不会根据 XML 文件名自动推断任务；未知 ID、缺字段、缺资源、错误 hook、development 状态均明确失败。
 
+### 任务的采集收尾
+
+在 `collection/<task_id>/recording.json` 声明模式和仿真秒数。例如推动任务使用 `{"success_tail_mode":"repeat_success_frame","post_success_seconds":1.0}`。控制器照常报告 DONE，公共录制器在同一次更新补齐成功帧。每条重复控制记录都指向成功控制帧，保存按钮随成功状态启用。
+
+需要继续实录的任务声明 `live_placement`。将该任务的物理达标信号和当前仿真时间传给共享的 `LiveSuccessTail.update`，通过 `success_tail` 发布它的 `status`，计时完成才设置 DONE。单臂方块抓放展示了完整接入。 `accepted_opening_goal_at_done` 沿用双臂已有的开爪动作收尾。托盘搬运和 Push-R 在各自的任务目录声明了此模式；省略时长时沿用全局默认值。相机继续读取 `config/recording.json`；采集策略独立于后续训练裁剪。
+
 ## 2. 场景参数与工厂
 
 `scene.json` 保存完整 `scene` 对象。已有字段包括桌面、基座、物体、抓柄、目标、随机范围和可选平台。长度使用米，旋转使用弧度；例如 5 cm 写 `0.05`。`scene.randomization` 控制物体/目标 XY 范围及 yaw 范围。目标是否随机由该任务参数决定，不由 Dataset 再随机化。

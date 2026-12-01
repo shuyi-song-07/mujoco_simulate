@@ -9,6 +9,24 @@ PHYSICAL_FIELDS = ("state", "action", "qpos")
 VERIFY_STATES = frozenset({"GRASP_VERIFY", "RELEASE_VERIFY"})
 
 
+class LiveSuccessTail:
+    """Continue sampling real inputs after the task first qualifies."""
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.status = None
+
+    def update(self, qualified, now, *, failed=False):
+        if failed:
+            self.status = None
+        elif qualified and self.status is None:
+            self.status = {'source': 'live_placement', 'seconds': self.seconds,
+                           'success_time': now, 'end_time': now + self.seconds, 'active': True}
+        if self.status is None:
+            return False
+        self.status['active'] = now < self.status['end_time'] - 1e-9
+        return not self.status['active']
+
+
 def physical_change(snapshot, previous, task_state) -> bool:
     """Keep dynamics, verification, or change since the last retained frame.
 

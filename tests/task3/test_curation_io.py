@@ -178,6 +178,9 @@ class CurationIOTests(unittest.TestCase):
         e=self.load();source=e['video_sources'][0]
         wrong={**source,'start_s':source['start_s']+.01,'end_s':source['end_s']+.01}
         self.assertFalse(io.check_video_source(wrong)['verified'])
+        # The fixture contains real moving images. It cannot pass as two identical success frames.
+        different = io.check_video_source(source, repeat_start=1)
+        self.assertTrue(any('success frame copies differ' in err for err in different['errors']))
         io.check_video_source(source)  # prime decoder cache
         p=source['path'];p.write_bytes(p.read_bytes()[:96])
         self.assertFalse(io.check_video_source(source)['verified'])

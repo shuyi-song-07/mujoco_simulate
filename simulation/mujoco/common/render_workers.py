@@ -190,13 +190,13 @@ def _flush_snapshots(directory, snapshots, start):
 
 
 class InspectionVideos:
-    def __init__(self, directory, fps, width, height, camera_names=CAMERAS):
+    def __init__(self, directory, fps, width, height, camera_names=CAMERAS, *, codec_options=None):
         import av
         directory.mkdir(parents=True, exist_ok=False)
         self.outputs = {}
         for name in camera_names:
             container = av.open(str(directory / f"{name}.mp4"), mode="w")
-            stream = container.add_stream("libx264", rate=fps, options={"crf": "23", "preset": "veryfast"})
+            stream = container.add_stream("libx264", rate=fps, options=codec_options or {"crf": "23", "preset": "veryfast"})
             stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
             self.outputs[name] = container, stream
 
@@ -281,12 +281,18 @@ def recording_worker(config, command_queue, reply_queue):
                     json.dumps(camera_manifest, ensure_ascii=False, indent=2), encoding='utf-8')
                 outcome = command["outcome"]
                 destination = Path(command["root"])
+                end = command['metadata'].get('episode_end') or {}
+                repeat_time = end['success']['simulation_time'] if 'repeat_source_tick' in end else None
+                # Fixed-QP intra frames reproduce identical pixels and retain browser-compatible H.264.
+                fixed_frames = settings.get('success_tail_mode') == 'repeat_success_frame'
+                encoder = (RGBEncoderConfig(vcodec="h264", g=1, crf=None, preset="veryfast", extra_options={"qp": "23"})
+                           if fixed_frames else RGBEncoderConfig(vcodec="h264", crf=23, preset="veryfast"))
                 if outcome not in datasets:
                     datasets[outcome] = LeRobotDataset.create(
                         repo_id=command["repo_id"], fps=fps, root=destination,
                         robot_type="single_panda" if len(controller.arms) == 1 else "dual_panda", features=dataset_features(config=config),
                         use_videos=True, video_backend="pyav", streaming_encoding=True,
-                        rgb_encoder=RGBEncoderConfig(vcodec="h264", crf=23, preset="veryfast"),
+                        rgb_encoder=encoder,
                         encoder_threads=2,
                     )
                     metadata_path = destination / "meta/task3.json"
@@ -295,17 +301,26 @@ def recording_worker(config, command_queue, reply_queue):
                     datasets[outcome] = LeRobotDataset.resume(
                         repo_id=command["repo_id"], root=destination, video_backend="pyav",
                         streaming_encoding=True,
-                        rgb_encoder=RGBEncoderConfig(vcodec="h264", crf=23, preset="veryfast"), encoder_threads=2,
+                        rgb_encoder=encoder, encoder_threads=2,
                     )
                 dataset = datasets[outcome]
                 episode_index = dataset.meta.total_episodes
                 inspection = None
                 if settings.get("inspection_videos", True):
-                    inspection = InspectionVideos(destination / f"episode_videos/episode_{episode_index:06d}", fps, width, height, camera_names)
+                    inspection = InspectionVideos(destination / f"episode_videos/episode_{episode_index:06d}",
+                        fps, width, height, camera_names,
+                        codec_options=encoder.get_codec_options(as_strings=True) if fixed_frames else None)
+                success_images = None
                 try:
                     for index, snapshot in enumerate(frames):
-                        restore_controller_snapshot(controller, snapshot)
-                        images = renderer.render(controller.data)
+                        if success_images is None:
+                            at_success = repeat_time is not None and snapshot['time'] >= repeat_time
+                            restore_controller_snapshot(controller, {**snapshot, 'time': repeat_time} if at_success else snapshot)
+                            images = renderer.render(controller.data)
+                            if at_success:
+                                success_images = images
+                        else:
+                            images = success_images
                         dataset.add_frame({
                             "observation.state": np.asarray(snapshot["state"], dtype=np.float32),
                             "action": np.asarray(snapshot["action"], dtype=np.float32),

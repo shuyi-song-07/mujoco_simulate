@@ -122,7 +122,9 @@ async function pollHealth() {
   const requestEpoch=Date.now();
   try {
     const next=await jsonRequest('health');
-    if((next.config?.task_binding?.task_id ?? next.task_id)!==taskId)throw Error(`此页面需要启动 ${taskId} 任务`);
+    if(next.task_mode !== 'single_arm')throw Error('此页面需要单臂采集服务');
+    if((next.config?.task_binding?.task_id ?? next.task_id)!==taskId)
+      throw Error(`此页面需要启动 ${taskId} 任务`);
     if(runtime.session&&(runtime.session!==next.session||runtime.control_epoch!==next.control_epoch))clearContext(runtime.session!==next.session?'backend_session_changed':'scene_reset');
     if (operation && next.session !== operation.session) finishOperation('仿真会话已更换，请核对新场景后再操作。');
     runtime={...next,clock_pair:{browser_request_epoch_ms:requestEpoch,browser_receive_epoch_ms:Date.now(),server_epoch_ms:next.server_epoch_ms??next.wall_time_ms??null,server_monotonic_ns:next.server_monotonic_ns??null}};
@@ -141,8 +143,10 @@ async function pollHealth() {
 }
 function render() {
   $('connection').textContent=shutdown?'采集已结束':connected?'仿真已连接':'仿真未连接';$('connection').dataset.state=connected?'active':'error';
-  $('task-state').textContent={PREGRASP:'准备推动',PUSHING:'推动中',DONE:'成功完成',FAIL:'失败'}[runtime.task_state]??runtime.task_state??'—';
-  $('recording-state').textContent=runtime.saving?'正在保存':runtime.recording?`录制中 · ${runtime.frames??0} 帧`:lastSaved?`本轮已保存${lastSaved.kind}`:'练习 · 未录制';
+  const finishing=runtime.success_tail_pending;
+  const tailText=`已达标 · 实录 ${runtime.success_tail?.seconds} 秒`;
+  $('task-state').textContent=finishing?tailText:({PREGRASP:'准备操作',PUSHING:'推动中',DONE:'成功完成',FAIL:'失败'}[runtime.task_state]??runtime.task_state??'—');
+  $('recording-state').textContent=runtime.saving?'正在保存':runtime.recording&&runtime.episode_end?'已录满 · 待保存':runtime.recording?`录制中 · ${runtime.frames??0} 帧`:lastSaved?`本轮已保存${lastSaved.kind}`:'练习 · 未录制';
   $('scenario-name').textContent=connected?`第 ${(runtime.scene_index??0)+1} 组 · 种子 ${runtime.seed??runtime.session_seed??'—'}`:'';
   $('dataset-counts').textContent=`成功 ${runtime.saved_success??0} / 失败 ${runtime.saved_failure??0}`;
   const flags=recordingButtons(runtime,connected,Boolean(operation));
@@ -160,10 +164,10 @@ function render() {
   $('hand-interaction').textContent=reasonText[engine.reason]??engine.reason;
   const terminal=['DONE','FAIL'].includes(runtime.task_state);
   const titles={XY_HOLD:'XY 平移',Z_OPEN:'Z 升降',Z_CLOSE:'Z 升降',HOLD:'保持 / 等待'};
-  $('control-status-title').textContent=!connected?'等待连接':runtime.saving?'正在保存':terminal?(runtime.task_state==='DONE'?completionText:'任务失败'):engine.manualPaused?'手动暂停':runtime.paused?'后端保持 / 等待':titles[lastNext?.mode??'HOLD'];
-  $('control-status').dataset.state=terminal?'complete':!connected?'waiting':engine.manualPaused?'paused':lastNext?.mode!=='HOLD'&&lastNext?.mode?'active':'waiting';
-  if(connected)$('notice').textContent=terminal?'任务结束，请保存或放弃本轮；未录制练习请重置场景。':runtime.paused&&!engine.manualPaused&&runtime.pause_reason?(reasonText[runtime.pause_reason]??`后端暂停：${runtime.pause_reason}`):(reasonText[engine.reason]??engine.reason);
-  $('control-recording-note').textContent=runtime.recording?'正在录制。请先保存成功、保存失败或放弃本轮，再结束采集。':lastSaved?'本轮数据已写入；并非退回“未录制练习”。':terminal?'这一轮未录制，无法事后保存为示范。':'';
+  $('control-status-title').textContent=!connected?'等待连接':runtime.saving?'正在保存':finishing?tailText:terminal?(runtime.task_state==='DONE'?completionText:'任务失败'):engine.manualPaused?'手动暂停':runtime.paused?'后端保持 / 等待':titles[lastNext?.mode??'HOLD'];
+  $('control-status').dataset.state=finishing?'waiting':terminal?'complete':!connected?'waiting':engine.manualPaused?'paused':lastNext?.mode!=='HOLD'&&lastNext?.mode?'active':'waiting';
+  if(connected)$('notice').textContent=finishing?'实录结束后可保存。':terminal?'任务结束，请保存或放弃本轮；未录制练习请重置场景。':runtime.paused&&!engine.manualPaused&&runtime.pause_reason?(reasonText[runtime.pause_reason]??`后端暂停：${runtime.pause_reason}`):(reasonText[engine.reason]??engine.reason);
+  $('control-recording-note').textContent=runtime.recording&&runtime.episode_end?'录制已结束，可以保存本轮。':runtime.recording?'正在录制。请先保存成功、保存失败或放弃本轮，再结束采集。':lastSaved?'本轮数据已写入；并非退回“未录制练习”。':terminal?'这一轮未录制，无法事后保存为示范。':'';
   if(operation)$('record-feedback').textContent=runtime.saving?'正在写入视频和日志，请稍候。':operation.uncertain?operationError:'正在等待后端确认操作…';
   else if(operationError)$('record-feedback').textContent=operationError;
   $('backend-detail').textContent=`后端状态：${runtime.pause_reason??runtime.backend_input?.reason??'正常'}${runtime.preview_error?' · '+runtime.preview_error:''}`;

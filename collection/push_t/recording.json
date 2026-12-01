@@ -1,0 +1,4 @@
+{
+  "success_tail_mode": "repeat_success_frame",
+  "post_success_seconds": 1.0
+}

@@ -1,6 +1,4 @@
-"""Dataset-era random layout and feasibility helpers (d6a3dde).
-Extracted without runtime support corrections or forced gripper/arm locking.
-"""
+"""Random layout and feasibility helpers with a home-gripper-aligned red cube."""
 import numpy as np
 import mujoco
 INITIAL_ARM_QPOS = np.array([0.0, -0.5, 0.0, -2.0, 0.0, 1.5, 0.8])
@@ -19,7 +17,7 @@ class LayoutSampler:
         target_high = np.array([self.args.plate_x_max, self.args.plate_y_max])
         if self.args.task_mode == "pick_place":
             red_half = float(self.rng.uniform(0.025, 0.034))
-            cube_yaw = float(self.rng.uniform(-np.pi, np.pi))
+            cube_yaw = self.initial_cube_yaw
             self._set_box_half_size(self.cube_id, self.cube_geom_id, red_half)
             distractor_halves = {}
             for name, body_id in zip(DISTRACTOR_NAMES, self.distractor_ids):

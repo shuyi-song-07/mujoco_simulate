@@ -1963,15 +1963,30 @@ for(const command of ['record_save','record_failure']) {
 }
 
 
+test("a push success enables save on the first DONE update", async (t) => {
+  const h=makeHarness(); t.after(()=>h.close()); await boundLevelRateCamera(h);
+  Object.assign(h.app.runtime,{recording:true,task_state:"PUSHING",
+    physical_contact:{...h.app.runtime.physical_contact,contact_semantics:"nonprehensile_push"}});
+  h.app.renderState();
+  assert.equal(h.button("record_save").disabled,true);
+  Object.assign(h.app.runtime,{task_state:"DONE",success_tail_pending:false,
+    episode_end:{post_success_seconds:1,repeat_source_tick:90},
+    success_tail:{seconds:1,active:false,source:"repeat_success_frame"}});
+  h.app.renderState();
+  assert.match(h.element("control-status-title").textContent,/推动完成/);
+  assert.equal(h.button("record_save").disabled,false);
+});
+
 test("success tail delays save buttons until the fixed episode boundary", async (t) => {
   const h=makeHarness(); t.after(()=>h.close()); await h.boot();
   Object.assign(h.app.runtime,{recording:true,task_state:"DONE",frames:100,
-    episode_end:null,success_tail:{seconds:.5,active:true}});
+    episode_end:null,success_tail_pending:true,success_tail:{seconds:.5,active:true}});
   h.app.renderState();
   assert.equal(h.button("record_save").disabled,true);
   assert.equal(h.button("record_failure").disabled,true);
   assert.match(h.button("record_save").title,/收尾/);
   h.app.runtime.episode_end={simulation_time:10.5,post_success_seconds:.5};
+  h.app.runtime.success_tail_pending=false;
   h.app.renderState();
   assert.equal(h.button("record_save").disabled,false);
   assert.equal(h.button("record_failure").disabled,false);

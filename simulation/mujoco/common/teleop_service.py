@@ -276,10 +276,17 @@ class DualArmRecorder:
         raise TimeoutError(f"Waiting for recording worker: {expected}")
 
     def update_status(self):
+        end = getattr(self, 'episode_end', None) if self.recording else None
+        status = self.controller.get_status()
+        if end and 'repeat_source_tick' in end:
+            status = self.episode_terminal_snapshot['status']
+        tail = status.get('success_tail') or {}
         self.status = jsonable({
             "ok": True, "service": "mujoco-task3-recorder", "task_mode": "single_arm" if len(schema_for(self.config).arm_order) == 1 else "dual_arm",
-            **self.controller.get_status(), "recording": self.recording, "saving": self.saving,
-            "episode_end": getattr(self, "episode_end", None) if self.recording else None,
+            **status, "recording": self.recording, "saving": self.saving,
+            "episode_end": end,
+            "success_tail_pending": bool(self.recording and not end and tail.get('seconds') and
+                                         (tail.get('active') or status.get('task_state') == 'DONE')),
             "frames": self.frames, "saved_success": self.saved_success, "saved_failure": self.saved_failure,
             "session": self.session, "config_hash": self.config_hash, "config": self.config,
             "last_command_result": self.last_command_result,
@@ -548,7 +555,8 @@ class DualArmRecorder:
         if self.recording:
             raise ValueError("An episode is already recording")
         sampling_clock = FixedPhaseSampler(self.config["recording"]["fps"])
-        if self.controller.get_status().get("task_state") in {"DONE", "FAIL"}:
+        status = self.controller.get_status()
+        if status.get("task_state") in {"DONE", "FAIL"} or (status.get('success_tail') or {}).get('active'):
             self.advance_scene()
             self.new_control_epoch()
         status = self.controller.get_status()
@@ -631,13 +639,13 @@ class DualArmRecorder:
             self.diagnostic('save_local_metadata_missing', outcome=outcome, path=str(local_info))
             raise ValueError(f'本地已保存的数据目录缺失：{local_info}。当前录制保留；'
                              '请恢复原目录后重试，采集期间不要删除或移动数据集。')
-        status = self.controller.get_status()
+        episode_end = getattr(self, 'episode_end', None)
+        status = self.episode_terminal_snapshot['status'] if episode_end else self.controller.get_status()
         tail = status.get('success_tail')
-        if tail and status.get('simulation_time', 0.) < tail['end_time'] - 1e-9:
+        if not episode_end and tail and status.get('simulation_time', 0.) < tail['end_time'] - 1e-9:
             raise ValueError('success_tail_recording: wait for the post-success recording to finish')
         if outcome == "success" and status.get("task_state") != "DONE":
             raise ValueError("Success save requires the automatic DONE condition; use failure save for incomplete tasks")
-        episode_end = getattr(self, 'episode_end', None)
         hand_recording_end_ms = episode_end['wall_time_ms'] if episode_end else time.time()*1000
         strict_hands = (isinstance(hand_barrier, dict) and hand_barrier.get('version') == 'hand-save-boundary-v1')
         if getattr(self.args, 'input_kind', None) == 'human_teleop' and not strict_hands:
@@ -1039,31 +1047,43 @@ class DualArmRecorder:
         if not self.recording or getattr(self, 'episode_end', None):
             return
         if getattr(self, 'paper_recording', False):
-            status = self.controller.get_status()
-            done = not diagnostics_only and status.get('task_state') == 'DONE'
-            end_ms, end_ns = time.time()*1000, time.monotonic_ns()
-            if done:
+            snapshot = self.controller.snapshot()
+            status = snapshot['status']
+            now = float(snapshot['time'])
+            recording = getattr(self.controller, 'config', {}).get('recording', {})
+            repeat = recording.get('success_tail_mode') == 'repeat_success_frame'
+            done = status.get('task_state') == 'DONE'
+            tail = status.get('success_tail') or {}
+            if repeat and done:
+                seconds = recording['post_success_seconds']
+                tail = {'source': 'repeat_success_frame', 'seconds': seconds, 'active': False,
+                        'success_time': now, 'end_time': now + seconds}
+                snapshot = {**snapshot, 'status': {**status, 'success_tail': tail}}
+            if not diagnostics_only and (done or tail.get('source') == 'live_placement'):
+                end_ms, end_ns = time.time()*1000, time.monotonic_ns()
                 if not getattr(self, 'episode_success', None):
-                    self.episode_success = {'simulation_time': float(self.controller.snapshot()['time']),
+                    self.episode_success = {'simulation_time': tail.get('success_time', now),
                         'tick': self.tick, 'wall_time_ms': end_ms, 'server_monotonic_ns': end_ns}
                     self.diagnostic('episode_success', boundary=self.episode_success)
-                tail = status.get('success_tail')
-                end_time = tail['end_time'] if tail else self.episode_success['simulation_time']
-                done = float(self.controller.snapshot()['time']) >= end_time - 1e-9
-            if done:
-                # Keep recording=True until save/discard: it denotes an unsaved
-                # episode. Physics may keep settling, but its episode is sealed.
-                self.episode_terminal_snapshot = copy.deepcopy(self.controller.snapshot())
-                boundary = {'version':'episode-done-boundary-v2', 'reason':'task_done',
-                    'success': copy.deepcopy(self.episode_success),
-                    'post_success_seconds': float(status.get('success_tail', {}).get('seconds', 0.)) if status.get('success_tail') else 0.,
-                    'session':self.session, 'control_epoch':self.control_epoch, 'tick':self.tick,
-                    'simulation_time':float(self.episode_terminal_snapshot['time']),
-                    'wall_time_ms':end_ms, 'server_monotonic_ns':end_ns,
-                    'wall_duration_s':max(0., end_ns/1e9-self.started_at)}
-                self.diagnostic('episode_capture_end', boundary=boundary)
-                self.episode_end = boundary
-            return capture_paper(self, self.sampling_clock, jsonable, diagnostics_only=diagnostics_only)
+                if done and (repeat or now >= tail.get('end_time', now) - 1e-9):
+                    boundary = {'version': 'episode-done-boundary-v2', 'reason': 'task_done',
+                        'success': dict(self.episode_success), 'post_success_seconds': tail.get('seconds', 0.),
+                        'session': self.session, 'control_epoch': self.control_epoch, 'tick': self.tick,
+                        'simulation_time': now, 'wall_time_ms': end_ms, 'server_monotonic_ns': end_ns,
+                        'wall_duration_s': max(0., end_ns/1e9 - self.started_at)}
+                    if repeat:
+                        hz = self.controller.config['scene']['control_hz']
+                        steps = math.ceil(seconds * hz - 1e-9)
+                        boundary.update(repeat_source_tick=self.tick, repeat_control_ticks=steps,
+                                        tick=self.tick + steps, simulation_time=now + seconds)
+                    self.episode_terminal_snapshot = copy.deepcopy(snapshot)
+                    self.episode_terminal_snapshot['time'] = boundary['simulation_time']
+                    self.diagnostic('episode_capture_end', boundary=boundary)
+                    self.episode_end = boundary
+            elif not diagnostics_only:
+                self.episode_success = None
+            return capture_paper(self, self.sampling_clock, jsonable, snapshot=snapshot,
+                                 diagnostics_only=diagnostics_only)
         now = time.monotonic()
         status = self.controller.get_status()
         snapshot = self.controller.snapshot()
@@ -1177,8 +1197,9 @@ class DualArmRecorder:
             while not self.stop_requested and (viewer is None or viewer.is_running()):
                 tick_started = time.monotonic()
                 self.process_commands()
-                self.controller.step(1 / 60)
-                self.tick += 1
+                if 'repeat_source_tick' not in (getattr(self, 'episode_end', None) or {}) or not self.recording:
+                    self.controller.step(1 / 60)
+                    self.tick += 1
                 self.capture()
                 self.controller.consume_gripper_event()
                 self.update_previews(tick_started)

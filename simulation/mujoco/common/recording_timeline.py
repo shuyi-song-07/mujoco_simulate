@@ -355,9 +355,37 @@ def paper_metadata(recorder, metadata):
     return result
 
 
-def capture_paper(recorder, sampler, jsonable, *, diagnostics_only=False):
+def sample_snapshot(r, sampler, snapshot):
+    if sampler.sample(snapshot['time'], True, False):
+        r.record_commands.put({'type': 'frame', 'snapshot': snapshot}, timeout=2)
+        index = r.frames
+        r.frames += 1
+        r.last_frame_at = snapshot['time']
+        r.last_training_snapshot = snapshot
+        return index
+    return None
+
+
+def append_success_copies(r, sampler, snapshot, row, end, jsonable):
+    """Pad episode time. All measurements and physical payloads come from the success tick."""
+    hz = r.controller.config['scene']['control_hz']
+    dt = r.controller.model.opt.timestep
+    base = jsonable(row)
+    for offset in range(1, end['repeat_control_ticks'] + 1):
+        moment = min(snapshot['time'] + offset / hz, end['simulation_time'])
+        copy_snapshot = {**snapshot, 'time': moment}
+        index = sample_snapshot(r, sampler, copy_snapshot)
+        copy_row = {**base, 'sim_time': moment, 'physics_tick': round(moment / dt),
+                    'tick': row['tick'] + offset, 'frame_index': index, 'events': [],
+                    'repeat_source_tick': row['tick']}
+        r.raw_file.write(json.dumps(copy_row, ensure_ascii=False) + '\n')
+
+
+def capture_paper(recorder, sampler, jsonable, *, snapshot=None, diagnostics_only=False):
     r=recorder; c=r.controller
-    now=time.monotonic(); wall=time.time()*1000
+    end = getattr(r, 'episode_end', None)
+    repeat = end is not None and 'repeat_source_tick' in end
+    wall = end['wall_time_ms'] if repeat else time.time()*1000
     # HTTP publishes an observation only after enqueuing its raw event. Read
     # that reference BEFORE draining, so a concurrent receive cannot leave a
     # control row pointing forward to an event not yet written.
@@ -368,22 +396,17 @@ def capture_paper(recorder, sampler, jsonable, *, diagnostics_only=False):
     while True:
         try:event=r.paper_events.get_nowait()
         except queue.Empty:break
-        end=getattr(r,'episode_end',None)
-        if (end and event.get('kind')!='episode_capture_end'
+        if (end and event.get('kind') not in ('episode_success', 'episode_capture_end')
                 and event.get('wall_time_ms',0)>end['wall_time_ms']):
             continue  # Retained in session diagnostics, outside this episode.
         r.raw_file.write(json.dumps(jsonable(event),ensure_ascii=False)+"\n")
         source = persisted_control_source(event)
         if source: r._paper_control_sources[source["event_id"]] = source
-    snapshot=c.snapshot(); status=snapshot["status"]
-    # Always retain the raw timeline. Force/save events do not insert an
-    # off-phase training frame, and no stationary filter runs here.
-    recordable=not diagnostics_only and sampler.sample(snapshot["time"],True,False)
-    index=None
-    if recordable:
-        r.record_commands.put({"type":"frame","snapshot":snapshot},timeout=2)
-        index=r.frames;r.frames+=1;r.last_frame_at=snapshot["time"]
-        r.last_training_snapshot=snapshot
+    if snapshot is None:
+        snapshot = c.snapshot()
+    status = snapshot['status']
+    index = None if diagnostics_only else sample_snapshot(r, sampler, snapshot)
+    recordable = index is not None
     measurement=observed["measurement"] if observed else None
     age_ms=(wall-measurement["capture_epoch_ms"]) if measurement else None
     fresh=bool(measurement and measurement.get('source_session')==r.session and measurement.get('source_control_epoch')==r.control_epoch and measurement.get("accepted_recognition") is True and age_ms is not None and 0<=age_ms<=150)
@@ -395,7 +418,7 @@ def capture_paper(recorder, sampler, jsonable, *, diagnostics_only=False):
     operation=not status["paused"] and (calibration==RATE_CALIBRATION if protocol==RATE_INTERFACE_VERSION else calibration.get("phase")=="READY")
     row={"kind":"control_frame","session":r.session,"control_epoch":r.control_epoch,
          "tick":r.tick,"physics_tick":round(snapshot["time"]/c.model.opt.timestep),
-         "sim_time":snapshot["time"],"wall_time_ms":wall,"server_monotonic_ns":time.monotonic_ns(),
+         "sim_time":snapshot["time"],"wall_time_ms":wall,"server_monotonic_ns":end['server_monotonic_ns'] if repeat else time.monotonic_ns(),
          "frame_index":index,"state":snapshot["state"],"action":snapshot["action"],"status":status,
          "observation_measurement_id":measurement.get("measurement_id") if measurement else None,
          "measurement_age_ms":age_ms,"hand_measurement_mask":masks,
@@ -406,7 +429,10 @@ def capture_paper(recorder, sampler, jsonable, *, diagnostics_only=False):
          "log_dropped":r.paper_event_dropped}
     row.update(control_label_fields(status, masks, operation, row["observation_measurement_id"],
                                    r._paper_control_sources, row["action_event_id"], wall))
-    r.raw_file.write(json.dumps(jsonable(row),ensure_ascii=False)+"\n");r.raw_file.flush()
+    r.raw_file.write(json.dumps(jsonable(row), ensure_ascii=False) + "\n")
+    if repeat and not diagnostics_only:
+        append_success_copies(r, sampler, snapshot, row, end, jsonable)
+    r.raw_file.flush()
     r.pending_events=[];r.force_frame=False
     r._capture_status={"state":"raw_timeline","training_eligible":True,"last_frame_recorded":recordable}
 

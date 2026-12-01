@@ -89,6 +89,32 @@ class SinglePickPlaceTests(unittest.TestCase):
         self.assertFalse(c.get_status()['success'])
         self.assertFalse(c.apply_action(c.action_vector(), schema_version=SINGLE.version)['accepted'])
 
+    def test_open_command_alone_cannot_start_the_live_tail(self):
+        import mujoco
+        c = self.controller
+        cube = c.model.geom('object_geom').id
+        plate = c.model.geom('target_plate_geom').id
+        z = c.data.geom_xpos[plate, 2] + c.model.geom_size[plate, 1] + c.model.geom_size[cube, 2]
+        c.data.qpos[c.object_qpos_adr:c.object_qpos_adr + 3] = [*c.target_position[:2], z - .00001]
+        c.data.qpos[c.left.finger_qpos_indices] = .0299
+        mujoco.mj_forward(c.model, c.data)
+        from tasks.pick_place_variation.success import PlateMonitor
+        repeated = PlateMonitor(c.config, recording={'success_tail_mode': 'repeat_success_frame'})
+        repeated.update(c)
+        c.success_monitor.update(c)
+        c.data.time += 2
+        evidence = c.success_monitor.update(c)
+        self.assertTrue(evidence['on_plate'])
+        self.assertIsNone(evidence['placement_time'])
+        self.assertFalse(repeated.update(c)['success'])
+        c.data.qpos[c.left.finger_qpos_indices] = .03
+        self.assertTrue(repeated.update(c)['success'])
+        self.assertEqual(c.success_monitor.update(c)['placement_time'], c.data.time)
+        c.data.time += .99
+        self.assertFalse(c.success_monitor.update(c)['success'])
+        c.data.time += .01
+        self.assertTrue(c.success_monitor.update(c)['success'])
+
     def test_real_grasp_transport_plate_support_and_terminal_boundary(self):
         c = self.controller
         action = c.action_vector().copy()
@@ -96,6 +122,7 @@ class SinglePickPlaceTests(unittest.TestCase):
         target = c.target_position.copy()
         half = c.model.geom_size[c.object_geom_id, 2]
         hand_z = max(.4 + half + .1034, .4 + 2*half + .075) + .001
+        live_tail = []
 
         def move(xy, z, width, ticks):
             action[:3] = [*xy, z]
@@ -105,6 +132,8 @@ class SinglePickPlaceTests(unittest.TestCase):
                     break
                 self.assertTrue(c.apply_action(action)['accepted'])
                 c.step(1/60)
+                if c.success_tail:
+                    live_tail.append((c.data.time, c.state_vector()[-1], c.get_status()['success']))
 
         move(cube[:2], .65, .1, 150)
         move(cube[:2], hand_z, .1, 100)
@@ -116,20 +145,20 @@ class SinglePickPlaceTests(unittest.TestCase):
         move(target[:2], .66, 0, 160)
         self.assertFalse(c.success_result['touching_plate'])
         move(target[:2], hand_z + .018, 0, 90)
-        move(target[:2], hand_z + .018, .1, 130)
+        self.assertFalse(c.get_status()['success'])
+        move(target[:2], hand_z + .018, .1, 180)
         self.assertEqual(c.get_status()['task_state'], 'DONE')
         self.assertTrue(c.success_result['on_plate'])
         self.assertTrue(c.success_result['gripper_released'])
         tail = c.success_tail
         seconds = c.config['recording']['post_success_seconds']
         self.assertAlmostEqual(tail['end_time'] - tail['success_time'], seconds)
-        self.assertEqual(tail['active'], seconds > 0)
-        if seconds > 0:
-            self.assertTrue(c.pause('command_timeout')['accepted'])
-            self.assertTrue(tail['active'])
-        self.assertFalse(c.apply_action(action)['accepted'])
-        for _ in range(int(np.ceil(seconds * 60)) + 2):
-            c.step(1/60)
+        self.assertEqual(seconds, 1.0)
         self.assertFalse(tail['active'])
-        self.assertLessEqual(tail['end_time'], c.data.time)
+        self.assertAlmostEqual(live_tail[-1][0] - live_tail[0][0], 1.0)
+        self.assertTrue(all(not done for _, _, done in live_tail[:-1]))
+        self.assertGreaterEqual(live_tail[0][1], .6 * c.left.max_gripper_width_m)
+        self.assertGreater(live_tail[-1][1], live_tail[0][1])
+        self.assertFalse(c.apply_action(action)['accepted'])
+        self.assertAlmostEqual(tail['end_time'], c.data.time)
         self.assertTrue(c.success_result['gripper_released'])
