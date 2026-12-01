@@ -177,7 +177,8 @@
     "fps": 30
   },
   "recording": {
-    "schema_version": "single-panda-pick-v1"
+    "schema_version": "single-panda-pick-v1",
+    "success_min_open_percent": 80
   },
   "contact_control": {"release_confirm_seconds": 0},
   "gesture_control": {

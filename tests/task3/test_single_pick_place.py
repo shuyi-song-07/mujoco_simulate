@@ -96,18 +96,27 @@ class SinglePickPlaceTests(unittest.TestCase):
         plate = c.model.geom('target_plate_geom').id
         z = c.data.geom_xpos[plate, 2] + c.model.geom_size[plate, 1] + c.model.geom_size[cube, 2]
         c.data.qpos[c.object_qpos_adr:c.object_qpos_adr + 3] = [*c.target_position[:2], z - .00001]
-        c.data.qpos[c.left.finger_qpos_indices] = .0299
+        c.data.qpos[c.left.finger_qpos_indices] = .03
         mujoco.mj_forward(c.model, c.data)
         from tasks.pick_place_variation.success import PlateMonitor
-        repeated = PlateMonitor(c.config, recording={'success_tail_mode': 'repeat_success_frame'})
+        recorded = c.config['recording']
+        repeated = PlateMonitor(c.config, recording={**recorded, 'success_tail_mode': 'repeat_success_frame'})
+        historical = PlateMonitor(c.config, recording={'success_tail_mode': 'live_placement', 'post_success_seconds': 1.})
+        historical.update(c)
         repeated.update(c)
         c.success_monitor.update(c)
         c.data.time += 2
         evidence = c.success_monitor.update(c)
         self.assertTrue(evidence['on_plate'])
+        self.assertEqual(evidence['criterion'], 'plate_support_open80_live_tail_v1')
+        self.assertEqual(historical.criterion, 'plate_support_open60_live_tail_v1')
+        self.assertEqual(historical.update(c)['placement_time'], c.data.time)
         self.assertIsNone(evidence['placement_time'])
         self.assertFalse(repeated.update(c)['success'])
-        c.data.qpos[c.left.finger_qpos_indices] = .03
+        c.data.qpos[c.left.finger_qpos_indices] = .03999
+        self.assertIsNone(c.success_monitor.update(c)['placement_time'])
+        self.assertFalse(repeated.update(c)['success'])
+        c.data.qpos[c.left.finger_qpos_indices] = .04
         self.assertTrue(repeated.update(c)['success'])
         self.assertEqual(c.success_monitor.update(c)['placement_time'], c.data.time)
         c.data.time += .99
@@ -157,7 +166,7 @@ class SinglePickPlaceTests(unittest.TestCase):
         self.assertFalse(tail['active'])
         self.assertAlmostEqual(live_tail[-1][0] - live_tail[0][0], 1.0)
         self.assertTrue(all(not done for _, _, done in live_tail[:-1]))
-        self.assertGreaterEqual(live_tail[0][1], .6 * c.left.max_gripper_width_m)
+        self.assertGreaterEqual(live_tail[0][1], .8 * c.left.max_gripper_width_m)
         self.assertGreater(live_tail[-1][1], live_tail[0][1])
         self.assertFalse(c.apply_action(action)['accepted'])
         self.assertAlmostEqual(tail['end_time'], c.data.time)

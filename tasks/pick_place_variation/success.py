@@ -3,22 +3,31 @@ import numpy as np
 from simulation.mujoco.common.recording_policy import LiveSuccessTail
 
 CRITERION='legacy_physical_plate_support_stable'
-LIVE_COLLECTION_CRITERION = 'plate_support_open60_live_tail_v1'
+
+def _minimum_open_percent(recording):
+    # 新采集读取本任务 scene.json 的 recording 配置；旧采集没有此字段时沿用当时的 60%。
+    percent = recording.get('success_min_open_percent', 60)
+    if type(percent) is not int or not 1 <= percent <= 100:
+        raise ValueError('success_min_open_percent must be an integer from 1 to 100')
+    return percent
 
 def collection_criterion(recording):
     mode = recording.get('success_tail_mode')
-    if mode == 'live_placement':
-        return LIVE_COLLECTION_CRITERION
-    return 'plate_support_open60_v1' if mode else CRITERION
+    if not mode:
+        return CRITERION
+    suffix = '_live_tail' if mode == 'live_placement' else ''
+    return f'plate_support_open{_minimum_open_percent(recording)}{suffix}_v1'
 
 
 class PlateMonitor:
     def __init__(self,config,*args,recording=None,**kwargs):
         self.params=config['scene']['pick_place']
         self.since=self.released_since=None
-        self.criterion = collection_criterion(recording or {})
+        recording = recording or {}
+        self.criterion = collection_criterion(recording)
+        self.minimum_open_percent = _minimum_open_percent(recording)
         self.live_tail = (LiveSuccessTail(recording['post_success_seconds'])
-                          if self.criterion == LIVE_COLLECTION_CRITERION else None)
+                          if recording.get('success_tail_mode') == 'live_placement' else None)
 
     def update(self,c):
         p=self.params; model,data=c.model,c.data
@@ -36,9 +45,10 @@ class PlateMonitor:
         self.released_since=(now if self.released_since is None else self.released_since) if stable and released else None
         good=lambda t:t is not None and now-t>=p['stable_seconds']-1e-9
         success=good(self.since) and str(c.task_state)!='FAIL'
-        opening_fraction = float(data.qpos[c.left.finger_qpos_indices].sum()) / c.left.max_gripper_width_m
+        opening_width = float(data.qpos[c.left.finger_qpos_indices].sum())
+        opening_fraction = opening_width / c.left.max_gripper_width_m
         if self.criterion != CRITERION:
-            success = success and opening_fraction >= 0.6
+            success = success and opening_width >= c.left.max_gripper_width_m * self.minimum_open_percent / 100
         placement_time = None
         if self.live_tail is not None:
             success = self.live_tail.update(success, now,

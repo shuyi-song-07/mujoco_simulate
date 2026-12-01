@@ -780,7 +780,7 @@ $protocol = "outputs/rollout/$task/protocols/$algorithm/default/protocol.json"
 
 ## 单臂方块抓放
 
-任务 ID 为 `pick_place_variation`。双击根目录的 `START-PAPERA.cmd`，选择该任务，或在工程根目录运行下面的命令。张掌绑定一只手后，先换成握拳或 ILoveYou 解除绑定保护。ILoveYou 控制平面位移并保持爪宽，张掌、握拳控制高度并分别逐渐开爪、合爪。点击开始录制，将红块放上圆盘并打开夹爪。圆盘支撑、高度与速度稳定满 0.5 秒，且两指实测总开度达到最大开度的 60%（6 厘米）时，开始实录最后 1 仿真秒。期间画面、状态、动作和手势继续实时采样。录满后显示成功，「保存成功」按钮亮起。新原始成功示范进入 `datasets_raw/pick_place_variation/`。
+任务 ID 为 `pick_place_variation`。双击根目录的 `START-PAPERA.cmd`，选择该任务，或在工程根目录运行下面的命令。张掌绑定一只手后，先换成握拳或 ILoveYou 解除绑定保护。ILoveYou 控制平面位移并保持爪宽，张掌、握拳控制高度并分别逐渐开爪、合爪。点击开始录制，将红块放上圆盘并打开夹爪。圆盘支撑、高度与速度稳定满 0.5 秒，且两指实测总开度达到最大开度的 80%（8 厘米，由 `tasks/pick_place_variation/scene.json` 的 `recording.success_min_open_percent` 设置）时，开始实录最后 1 仿真秒。期间画面、状态、动作和手势继续实时采样。录满后显示成功，「保存成功」按钮亮起。新原始成功示范进入 `datasets_raw/pick_place_variation/`。
 
 ```powershell
 $task = 'pick_place_variation'
